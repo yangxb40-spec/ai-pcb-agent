@@ -11,8 +11,8 @@ This repository coordinates human, ChatGPT, Gemini, and other coding agents. Nev
 - Never report ERC/DRC as passed unless the actual tools ran on that exact revision. Do not mark designs production-ready without human approval.
 - Run python -m unittest discover -s tests -v before requesting review.
 
-## Prompt quality and freeze gate
+## Frozen prompt quality and ZIP handoff protocol
 - Before every development round, read docs/prompt-review.md and the latest checkpoint. Review the proposed prompt for duplication, unnecessary work, detours, ownership overlap and missing acceptance criteria. Revise before dispatch if any gate fails.
 - After every round, record requested vs delivered work, unnecessary repetitions, avoidable handoffs, blockers, actual tests and unresolved risks. Separate observed facts from estimates. Do not repeat completed work without a concrete reason.
 - Use one consolidated handoff per round with a real ZIP (or complete patch if ZIP unavailable), exact baseline, changed files, checksums, and test evidence. Do not ask for another format if an existing complete artifact is sufficient.
-- During a freeze, stop feature development and merges; only archive work, verify refs and record the checkpoint. Resume only after maintainer instruction. Do not imply GitHub branch protection is configured.
+- The maintainer clarified that freeze applies ONLY to the prompt review and ZIP handoff protocols, not to feature development. Continue normal development, verification, independent PRs and authorized merges without a separate unfreeze instruction. Do not change these two protocols without maintainer approval. A checkpoint is an archive, not a development stop or GitHub branch protection.
