@@ -11,6 +11,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 MAX_REPORT = 32 * 1024 * 1024
+ALL_SEVERITIES = {"error", "warning", "exclusion"}
 
 
 def discover_cli(explicit=None):
@@ -77,7 +78,13 @@ def parse_checks(kind, data):
     ignored = data.get("ignored_checks")
     if ignored is not None and not isinstance(ignored, list):
         raise ValueError("Invalid ignored_checks")
-    return errors, warnings, excluded, ignored, findings
+    included = data.get("included_severities")
+    if included is not None:
+        if (not isinstance(included, list)
+                or any(not isinstance(s, str) or s not in ALL_SEVERITIES for s in included)
+                or len(set(included)) != len(included)):
+            raise ValueError("Invalid included_severities")
+    return errors, warnings, excluded, ignored, findings, included
 
 
 @dataclass
@@ -96,6 +103,8 @@ class RunReport:
     warnings: int | None = None
     excluded: int | None = None
     ignored_checks: list | None = None
+    included_severities: list | None = None
+    severity_coverage: str = "unknown"
     findings: list | None = None
     netlist_counts: dict | None = None
     diagnostic: str = ""
@@ -181,12 +190,17 @@ class KiCadCLIAdapter:
                 r.netlist_counts = {"components": len(root.findall("./components/comp")), "nets": len(root.findall("./nets/net"))}
                 r.status = "exported"
             else:
-                r.errors, r.warnings, r.excluded, r.ignored_checks, r.findings = parse_checks(operation, json.loads(raw))
+                (r.errors, r.warnings, r.excluded, r.ignored_checks,
+                 r.findings, r.included_severities) = parse_checks(operation, json.loads(raw))
+                if r.included_severities is not None:
+                    r.severity_coverage = ("complete" if set(r.included_severities) == ALL_SEVERITIES
+                                           else "partial")
                 if p.returncode == 5 and not (r.errors or r.warnings or r.excluded):
                     raise ValueError("Violation exit code without findings")
                 if r.errors or r.warnings:
                     r.status = "failed"
-                elif r.excluded or r.ignored_checks or r.ignored_checks is None:
+                elif (r.excluded or r.ignored_checks or r.ignored_checks is None
+                      or r.severity_coverage != "complete"):
                     r.status = "review_required"
                 else:
                     r.status = "passed"
