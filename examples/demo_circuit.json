@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "name": "Software-only IR example",
+  "components": [
+    {
+      "ref": "R1",
+      "value": "1k",
+      "pins": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "ref": "J1",
+      "value": "Test connector",
+      "pins": [
+        "1",
+        "2"
+      ]
+    }
+  ],
+  "nets": [
+    {
+      "name": "N1",
+      "endpoints": [
+        {
+          "ref": "R1",
+          "pin": "1"
+        },
+        {
+          "ref": "J1",
+          "pin": "1"
+        }
+      ]
+    },
+    {
+      "name": "N2",
+      "endpoints": [
+        {
+          "ref": "R1",
+          "pin": "2"
+        },
+        {
+          "ref": "J1",
+          "pin": "2"
+        }
+      ]
+    }
+  ]
+}
