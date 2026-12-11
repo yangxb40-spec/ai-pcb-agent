@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "description": "Source file paths verified via GitHub; all candidates quarantined pending rights and engineering checks.",
+  "candidates": [
+    {
+      "repository": "OLIMEX/ESP32-POE",
+      "revision": "deb38a377d50eadb04ddc7118a17a5ae58b1ee53",
+      "family": "olimex-esp32-poe",
+      "format": "kicad-legacy",
+      "example_files": [
+        "HARDWARE/ESP32-PoE-hardware-revision-B1/ESP32-PoE_Rev_B1.sch",
+        "HARDWARE/ESP32-PoE-hardware-revision-B1/ESP32-PoE_Rev_B1.kicad_pcb"
+      ],
+      "license_evidence": "root LICENSE: Apache-2.0; hardware scope and per-file notices pending",
+      "license_status": "pending",
+      "rights": {
+        "retrieval": false,
+        "training": false,
+        "redistribution": false
+      },
+      "erc": "not_run",
+      "drc": "not_run",
+      "engineering_review": "pending",
+      "status": "candidate"
+    },
+    {
+      "repository": "OLIMEX/ESP32-S3-DevKit-Lipo",
+      "revision": "98e62ae2b9b1e52448ec585089730defb45ba869",
+      "family": "olimex-esp32-s3-devkit-lipo",
+      "format": "kicad-legacy",
+      "example_files": [
+        "HARDWARE/ESP32-S3-DevKit-LiPo_Rev_B/ESP32-S3-DevKit-LiPo_Rev_B.sch",
+        "HARDWARE/ESP32-S3-DevKit-LiPo_Rev_B/ESP32-S3-DevKit-LiPo_Rev_B.kicad_pcb"
+      ],
+      "license_evidence": "root LICENSE: GPL-3.0 text; hardware scope pending",
+      "license_status": "pending",
+      "rights": {
+        "retrieval": false,
+        "training": false,
+        "redistribution": false
+      },
+      "erc": "not_run",
+      "drc": "not_run",
+      "engineering_review": "pending",
+      "status": "candidate"
+    },
+    {
+      "repository": "adafruit/Adafruit-Feather-RP2040-PCB",
+      "revision": "ea88166891ee0a1697a3899a5d55ab3722a2f125",
+      "family": "adafruit-feather-rp2040",
+      "format": "eagle",
+      "example_files": [
+        "Adafruit Feather RP2040 Original.sch",
+        "Adafruit Feather RP2040 Original.brd"
+      ],
+      "license_evidence": "not verified; check README and board notices",
+      "license_status": "pending",
+      "rights": {
+        "retrieval": false,
+        "training": false,
+        "redistribution": false
+      },
+      "erc": "not_run",
+      "drc": "not_run",
+      "engineering_review": "pending",
+      "status": "candidate"
+    },
+    {
+      "repository": "foostan/crkbd",
+      "revision": "1747b2623b018a7b5acc6d1f7e316debad96a727",
+      "family": "corne-keyboard",
+      "format": "kicad",
+      "example_files": [
+        "pcbs/corne-cherry/hotswap/corne-cherry.kicad_sch",
+        "pcbs/corne-cherry/hotswap/corne-cherry.kicad_pcb"
+      ],
+      "license_evidence": "not verified; check repository and PCB-specific notices",
+      "license_status": "pending",
+      "rights": {
+        "retrieval": false,
+        "training": false,
+        "redistribution": false
+      },
+      "erc": "not_run",
+      "drc": "not_run",
+      "engineering_review": "pending",
+      "status": "candidate"
+    }
+  ]
+}
