@@ -1,0 +1,1467 @@
+From cd4c80e53fb5333beaa9b294e7f7d037598f0f56 Mon Sep 17 00:00:00 2001
+From: Gemini Co-Dev Agent <gemini-agent@noreply.local>
+Date: Fri, 11 Dec 2026 22:45:19 +0000
+Subject: [PATCH] feat: add structured review findings, deterministic
+ requirement extraction, and bounded KiCad S-expr ingestion
+
+---
+ pcb_agent/ingest/__init__.py           |  22 ++
+ pcb_agent/ingest/kicad_sexpr.py        | 355 +++++++++++++++++++++
+ pcb_agent/requirements.py              | 411 +++++++++++++++++++++++++
+ pcb_agent/review.py                    | 247 +++++++++++++--
+ tests/fixtures/minimal_valid.kicad_sch |  57 ++++
+ tests/test_kicad_sexpr.py              |  96 ++++++
+ tests/test_requirements.py             |  71 +++++
+ tests/test_review.py                   | 131 ++++++++
+ 8 files changed, 1362 insertions(+), 28 deletions(-)
+ create mode 100644 pcb_agent/ingest/__init__.py
+ create mode 100644 pcb_agent/ingest/kicad_sexpr.py
+ create mode 100644 pcb_agent/requirements.py
+ create mode 100644 tests/fixtures/minimal_valid.kicad_sch
+ create mode 100644 tests/test_kicad_sexpr.py
+ create mode 100644 tests/test_requirements.py
+ create mode 100644 tests/test_review.py
+
+diff --git a/pcb_agent/ingest/__init__.py b/pcb_agent/ingest/__init__.py
+new file mode 100644
+index 0000000..ff08baf
+--- /dev/null
++++ b/pcb_agent/ingest/__init__.py
+@@ -0,0 +1,22 @@
++"""Bounded offline ingestion parsers for hardware CAD files."""
++from pcb_agent.ingest.kicad_sexpr import (
++    KiCadLimitError,
++    KiCadParseError,
++    KiCadSchematicMetadata,
++    KiCadSymbolInstance,
++    ParseLimits,
++    SourceProvenance,
++    parse_kicad_schematic_metadata,
++    parse_sexpr,
++)
++
++__all__ = [
++    "KiCadLimitError",
++    "KiCadParseError",
++    "KiCadSchematicMetadata",
++    "KiCadSymbolInstance",
++    "ParseLimits",
++    "SourceProvenance",
++    "parse_kicad_schematic_metadata",
++    "parse_sexpr",
++]
+diff --git a/pcb_agent/ingest/kicad_sexpr.py b/pcb_agent/ingest/kicad_sexpr.py
+new file mode 100644
+index 0000000..8a57f37
+--- /dev/null
++++ b/pcb_agent/ingest/kicad_sexpr.py
+@@ -0,0 +1,355 @@
++"""Zero-dependency bounded S-expression parser and KiCad schematic metadata extractor.
++
++Security & electrical boundaries:
++- Enforces file size, nesting depth, and node count limits on untrusted inputs.
++- Extracts component properties, explicit annotations, and SHA-256 provenance only.
++- NEVER infers electrical connectivity from wire geometry or visual proximity;
++  authoritative connectivity must come from real KiCad CLI netlist exports.
++"""
++from dataclasses import dataclass
++import hashlib
++from pathlib import Path
++from typing import Union
++
++SExprNode = Union[str, list["SExprNode"]]
++
++CONNECTIVITY_STATUS = "not_inferred_requires_kicad_netlist"
++CONNECTIVITY_NOTE = (
++    "Complex electrical connectivity is not inferred from schematic wire/label geometry; "
++    "use real KiCad CLI netlist export (kicad-cli sch export netlist) as primary evidence."
++)
++
++
++class KiCadParseError(ValueError):
++    """Raised when a KiCad S-expression file is malformed or unsupported."""
++
++
++class KiCadLimitError(KiCadParseError):
++    """Raised when a KiCad input exceeds configured safety bounds."""
++
++
++@dataclass(frozen=True)
++class ParseLimits:
++    max_file_bytes: int = 10 * 1024 * 1024  # 10 MiB
++    max_depth: int = 64
++    max_nodes: int = 200_000
++
++    def __post_init__(self) -> None:
++        if self.max_file_bytes <= 0 or self.max_depth <= 0 or self.max_nodes <= 0:
++            raise ValueError("ParseLimits values must be positive integers")
++
++
++@dataclass(frozen=True)
++class SourceProvenance:
++    file_path: str
++    sha256: str
++    size_bytes: int
++    parser: str = "kicad_sexpr_v1"
++    origin: str = "parsed_fact"
++
++    def to_dict(self) -> dict:
++        return {
++            "file_path": self.file_path,
++            "sha256": self.sha256,
++            "size_bytes": self.size_bytes,
++            "parser": self.parser,
++            "origin": self.origin,
++        }
++
++
++@dataclass(frozen=True)
++class KiCadSymbolInstance:
++    lib_id: str
++    uuid: str
++    reference: str
++    value: str
++    footprint: str
++    datasheet: str
++    unit: str
++    in_bom: bool | None
++    on_board: bool | None
++    dnp: bool | None
++    pin_numbers: tuple[str, ...]
++    properties: tuple[tuple[str, str], ...]
++
++    def to_dict(self) -> dict:
++        return {
++            "lib_id": self.lib_id,
++            "uuid": self.uuid,
++            "reference": self.reference,
++            "value": self.value,
++            "footprint": self.footprint,
++            "datasheet": self.datasheet,
++            "unit": self.unit,
++            "in_bom": self.in_bom,
++            "on_board": self.on_board,
++            "dnp": self.dnp,
++            "pin_numbers": list(self.pin_numbers),
++            "properties": dict(self.properties),
++        }
++
++
++@dataclass(frozen=True)
++class KiCadSheetReference:
++    uuid: str
++    sheet_name: str
++    sheet_file: str
++
++    def to_dict(self) -> dict[str, str]:
++        return {
++            "uuid": self.uuid,
++            "sheet_name": self.sheet_name,
++            "sheet_file": self.sheet_file,
++        }
++
++
++@dataclass(frozen=True)
++class KiCadSchematicMetadata:
++    schema_version: int
++    provenance: SourceProvenance
++    kicad_version: str
++    generator: str
++    uuid: str
++    paper: str
++    symbols: tuple[KiCadSymbolInstance, ...]
++    labels: tuple[str, ...]
++    global_labels: tuple[str, ...]
++    hierarchical_labels: tuple[str, ...]
++    no_connect_count: int
++    sheets: tuple[KiCadSheetReference, ...]
++    connectivity_status: str = CONNECTIVITY_STATUS
++    connectivity_note: str = CONNECTIVITY_NOTE
++
++    def to_dict(self) -> dict:
++        return {
++            "schema_version": self.schema_version,
++            "provenance": self.provenance.to_dict(),
++            "kicad_version": self.kicad_version,
++            "generator": self.generator,
++            "uuid": self.uuid,
++            "paper": self.paper,
++            "symbols": [s.to_dict() for s in self.symbols],
++            "labels": list(self.labels),
++            "global_labels": list(self.global_labels),
++            "hierarchical_labels": list(self.hierarchical_labels),
++            "no_connect_count": self.no_connect_count,
++            "sheets": [s.to_dict() for s in self.sheets],
++            "connectivity_status": self.connectivity_status,
++            "connectivity_note": self.connectivity_note,
++        }
++
++
++_ESCAPE_MAP = {
++    "n": "\n",
++    "r": "\r",
++    "t": "\t",
++    '"': '"',
++    "\\": "\\",
++}
++
++
++def parse_sexpr(text: str, limits: ParseLimits | None = None) -> list[SExprNode]:
++    """Iteratively parse a single root S-expression with depth and node bounds."""
++    cfg = limits or ParseLimits()
++    length = len(text)
++    idx = 0
++    node_count = 0
++    stack: list[list[SExprNode]] = []
++    root: list[SExprNode] | None = None
++
++    while idx < length:
++        ch = text[idx]
++        if ch.isspace():
++            idx += 1
++            continue
++
++        if ch == "(":
++            if root is not None and not stack:
++                raise KiCadParseError("Unexpected tokens after root S-expression")
++            node_count += 1
++            if node_count > cfg.max_nodes:
++                raise KiCadLimitError(f"S-expression exceeds max_nodes ({cfg.max_nodes})")
++            new_list: list[SExprNode] = []
++            if stack:
++                stack[-1].append(new_list)
++            stack.append(new_list)
++            if len(stack) > cfg.max_depth:
++                raise KiCadLimitError(f"S-expression exceeds max_depth ({cfg.max_depth})")
++            idx += 1
++            continue
++
++        if ch == ")":
++            if not stack:
++                raise KiCadParseError(f"Unexpected ')' at index {idx}")
++            finished = stack.pop()
++            if not stack:
++                root = finished
++            idx += 1
++            continue
++
++        if not stack:
++            raise KiCadParseError(f"Unexpected atom outside root S-expression at index {idx}")
++
++        if ch == '"':
++            idx += 1
++            chars: list[str] = []
++            terminated = False
++            while idx < length:
++                c = text[idx]
++                if c == "\\":
++                    idx += 1
++                    if idx >= length:
++                        raise KiCadParseError("Unterminated escape sequence in quoted string")
++                    esc = text[idx]
++                    chars.append(_ESCAPE_MAP.get(esc, esc))
++                    idx += 1
++                    continue
++                if c == '"':
++                    idx += 1
++                    terminated = True
++                    break
++                chars.append(c)
++                idx += 1
++            if not terminated:
++                raise KiCadParseError("Unterminated quoted string in S-expression")
++            atom = "".join(chars)
++        else:
++            start = idx
++            while idx < length and not text[idx].isspace() and text[idx] not in ("(", ")", '"'):
++                idx += 1
++            atom = text[start:idx]
++
++        node_count += 1
++        if node_count > cfg.max_nodes:
++            raise KiCadLimitError(f"S-expression exceeds max_nodes ({cfg.max_nodes})")
++        stack[-1].append(atom)
++
++    if stack:
++        raise KiCadParseError("Unclosed '(' in S-expression")
++    if root is None:
++        raise KiCadParseError("Empty S-expression input")
++    return root
++
++
++def _child_lists(node: list[SExprNode], head: str) -> list[list[SExprNode]]:
++    return [
++        item for item in node[1:]
++        if isinstance(item, list) and item and item[0] == head
++    ]
++
++
++def _first_scalar(node: list[SExprNode], head: str, default: str = "") -> str:
++    for item in node[1:]:
++        if isinstance(item, list) and len(item) >= 2 and item[0] == head and isinstance(item[1], str):
++            return item[1]
++    return default
++
++
++def _parse_yes_no(value: str) -> bool | None:
++    if value == "yes":
++        return True
++    if value == "no":
++        return False
++    return None
++
++
++def _extract_symbol_instance(node: list[SExprNode]) -> KiCadSymbolInstance:
++    props: list[tuple[str, str]] = []
++    prop_map: dict[str, str] = {}
++    for prop in _child_lists(node, "property"):
++        if len(prop) >= 3 and isinstance(prop[1], str) and isinstance(prop[2], str):
++            props.append((prop[1], prop[2]))
++            if prop[1] not in prop_map:
++                prop_map[prop[1]] = prop[2]
++
++    pins: list[str] = []
++    for pin in _child_lists(node, "pin"):
++        if len(pin) >= 2 and isinstance(pin[1], str):
++            pins.append(pin[1])
++
++    return KiCadSymbolInstance(
++        lib_id=_first_scalar(node, "lib_id"),
++        uuid=_first_scalar(node, "uuid"),
++        reference=prop_map.get("Reference", ""),
++        value=prop_map.get("Value", ""),
++        footprint=prop_map.get("Footprint", ""),
++        datasheet=prop_map.get("Datasheet", ""),
++        unit=_first_scalar(node, "unit"),
++        in_bom=_parse_yes_no(_first_scalar(node, "in_bom")),
++        on_board=_parse_yes_no(_first_scalar(node, "on_board")),
++        dnp=_parse_yes_no(_first_scalar(node, "dnp")),
++        pin_numbers=tuple(pins),
++        properties=tuple(props),
++    )
++
++
++def _extract_sheet_ref(node: list[SExprNode]) -> KiCadSheetReference:
++    prop_map: dict[str, str] = {}
++    for prop in _child_lists(node, "property"):
++        if len(prop) >= 3 and isinstance(prop[1], str) and isinstance(prop[2], str):
++            prop_map[prop[1]] = prop[2]
++    return KiCadSheetReference(
++        uuid=_first_scalar(node, "uuid"),
++        sheet_name=prop_map.get("Sheetname", ""),
++        sheet_file=prop_map.get("Sheetfile", ""),
++    )
++
++
++def parse_kicad_schematic_metadata(
++    path: Path | str,
++    limits: ParseLimits | None = None,
++) -> KiCadSchematicMetadata:
++    """Parse a KiCad .kicad_sch file for bounded metadata and SHA-256 provenance."""
++    cfg = limits or ParseLimits()
++    file_path = Path(path)
++    raw = file_path.read_bytes()
++    if len(raw) > cfg.max_file_bytes:
++        raise KiCadLimitError(
++            f"File size {len(raw)} exceeds max_file_bytes ({cfg.max_file_bytes})"
++        )
++
++    digest = hashlib.sha256(raw).hexdigest()
++    try:
++        text = raw.decode("utf-8-sig")
++    except UnicodeDecodeError as exc:
++        raise KiCadParseError(f"KiCad file is not valid UTF-8: {exc}") from exc
++
++    ast = parse_sexpr(text, limits=cfg)
++    if not ast or ast[0] != "kicad_sch":
++        raise KiCadParseError(f"Expected root 'kicad_sch', got {ast[0] if ast else None!r}")
++
++    symbols = tuple(_extract_symbol_instance(n) for n in _child_lists(ast, "symbol"))
++    labels = tuple(
++        n[1] for n in _child_lists(ast, "label") if len(n) >= 2 and isinstance(n[1], str)
++    )
++    global_labels = tuple(
++        n[1] for n in _child_lists(ast, "global_label") if len(n) >= 2 and isinstance(n[1], str)
++    )
++    hierarchical_labels = tuple(
++        n[1]
++        for n in _child_lists(ast, "hierarchical_label")
++        if len(n) >= 2 and isinstance(n[1], str)
++    )
++    no_connect_count = len(_child_lists(ast, "no_connect"))
++    sheets = tuple(_extract_sheet_ref(n) for n in _child_lists(ast, "sheet"))
++
++    provenance = SourceProvenance(
++        file_path=file_path.as_posix(),
++        sha256=digest,
++        size_bytes=len(raw),
++    )
++
++    return KiCadSchematicMetadata(
++        schema_version=1,
++        provenance=provenance,
++        kicad_version=_first_scalar(ast, "version"),
++        generator=_first_scalar(ast, "generator"),
++        uuid=_first_scalar(ast, "uuid"),
++        paper=_first_scalar(ast, "paper"),
++        symbols=symbols,
++        labels=labels,
++        global_labels=global_labels,
++        hierarchical_labels=hierarchical_labels,
++        no_connect_count=no_connect_count,
++        sheets=sheets,
++    )
+diff --git a/pcb_agent/requirements.py b/pcb_agent/requirements.py
+new file mode 100644
+index 0000000..533d15d
+--- /dev/null
++++ b/pcb_agent/requirements.py
+@@ -0,0 +1,411 @@
++"""Deterministic bilingual (ZH/EN) hardware requirement extraction baseline.
++
++Separates explicit user-stated requirements, engineering inferences, and
++unknown constraints so missing values are never silently treated as false or zero.
++"""
++from dataclasses import dataclass
++import re
++from typing import Literal, Protocol
++
++Origin = Literal["user_stated", "inferred", "unknown"]
++VALID_ORIGINS = ("user_stated", "inferred", "unknown")
++
++
++@dataclass(frozen=True)
++class EvidenceItem:
++    field: str
++    value: str
++    origin: Origin
++    evidence: str = ""
++
++    def __post_init__(self) -> None:
++        if self.origin not in VALID_ORIGINS:
++            raise ValueError(f"Unsupported origin: {self.origin!r}")
++
++    def to_dict(self) -> dict[str, str]:
++        return {
++            "field": self.field,
++            "value": self.value,
++            "origin": self.origin,
++            "evidence": self.evidence,
++        }
++
++
++@dataclass(frozen=True)
++class OpenQuestion:
++    id: str
++    field: str
++    question: str
++    reason: str
++    blocking: bool = True
++
++    def to_dict(self) -> dict:
++        return {
++            "id": self.id,
++            "field": self.field,
++            "question": self.question,
++            "reason": self.reason,
++            "blocking": self.blocking,
++        }
++
++
++@dataclass(frozen=True)
++class RequirementSpec:
++    schema_version: int
++    raw_requirement: str
++    language: str
++    mode: str
++    user_stated: tuple[EvidenceItem, ...]
++    inferred: tuple[EvidenceItem, ...]
++    unknown_fields: tuple[str, ...]
++    open_questions: tuple[OpenQuestion, ...]
++    ready_for_schematic: bool
++
++    def to_dict(self) -> dict:
++        return {
++            "schema_version": self.schema_version,
++            "raw_requirement": self.raw_requirement,
++            "language": self.language,
++            "mode": self.mode,
++            "user_stated": [item.to_dict() for item in self.user_stated],
++            "inferred": [item.to_dict() for item in self.inferred],
++            "unknown_fields": list(self.unknown_fields),
++            "open_questions": [q.to_dict() for q in self.open_questions],
++            "ready_for_schematic": self.ready_for_schematic,
++        }
++
++
++class RequirementExtractor(Protocol):
++    def extract(self, requirement: str) -> RequirementSpec: ...
++
++
++_POWER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
++    ("usb_c", re.compile(r"(?:USB[\s-]*C|Type[\s-]*C)", re.IGNORECASE)),
++    ("usb", re.compile(r"\bUSB\b|USB(?=\s*供电|接口|电源)", re.IGNORECASE)),
++    ("poe", re.compile(r"\bPoE\b|以太网供电", re.IGNORECASE)),
++    ("battery_lipo", re.compile(r"\bLi[\s-]?Po\b|\b18650\b|锂电池|电池供电|battery", re.IGNORECASE)),
++    ("dc_voltage", re.compile(r"\b(?:5|9|12|15|24|48)\s*V(?:\s*DC)?\b", re.IGNORECASE)),
++)
++
++_LOGIC_VOLTAGE_PATTERN = re.compile(
++    r"(?:\b3\.3\s*V\b|\b3V3\b|\b1\.8\s*V\b|\b1V8\b|\b5\s*V\s*(?:logic|逻辑))",
++    re.IGNORECASE,
++)
++
++_MCU_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
++    ("ESP32-S3", re.compile(r"\bESP32[\s-]*S3\b", re.IGNORECASE)),
++    ("ESP32-C3", re.compile(r"\bESP32[\s-]*C3\b", re.IGNORECASE)),
++    ("ESP32", re.compile(r"\bESP32\b(?!\s*[-_]?[SC]\d)", re.IGNORECASE)),
++    ("STM32", re.compile(r"\bSTM32[A-Z0-9]*\b", re.IGNORECASE)),
++    ("RP2040", re.compile(r"\bRP2040\b", re.IGNORECASE)),
++    ("nRF52", re.compile(r"\bnRF52\d*\b", re.IGNORECASE)),
++)
++
++_SENSOR_FUNCTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
++    ("temperature_sensing", re.compile(r"温度|测温|temperature|thermal|NTC|PT100|TMP\d+|SHT\d+", re.IGNORECASE)),
++    ("humidity_sensing", re.compile(r"湿度|humidity|SHT\d+", re.IGNORECASE)),
++    ("imu_motion", re.compile(r"\bIMU\b|陀螺仪|加速度|accelerometer|gyroscope", re.IGNORECASE)),
++    ("pressure_sensing", re.compile(r"气压|压力传感器|pressure\s+sensor|barometer", re.IGNORECASE)),
++    ("motor_control", re.compile(r"电机|步进|无刷|motor|stepper|BLDC", re.IGNORECASE)),
++    ("relay_switching", re.compile(r"继电器|relay", re.IGNORECASE)),
++)
++
++_INTERFACE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
++    ("I2C", re.compile(r"\bI2C\b|\bIIC\b", re.IGNORECASE)),
++    ("SPI", re.compile(r"\bSPI\b", re.IGNORECASE)),
++    ("UART", re.compile(r"\bUART\b|串口", re.IGNORECASE)),
++    ("RS485", re.compile(r"\bRS[\s-]?485\b", re.IGNORECASE)),
++    ("CAN", re.compile(r"\bCAN(?:\s*FD)?\b", re.IGNORECASE)),
++    ("Wi-Fi", re.compile(r"\bWi[\s-]?Fi\b", re.IGNORECASE)),
++    ("BLE", re.compile(r"\bBLE\b|蓝牙|Bluetooth", re.IGNORECASE)),
++    ("Ethernet", re.compile(r"\bEthernet\b|以太网", re.IGNORECASE)),
++)
++
++_DIMENSION_PATTERN = re.compile(
++    r"(\d+(?:\.\d+)?)\s*(?:mm)?\s*[xX×*]\s*(\d+(?:\.\d+)?)\s*mm",
++    re.IGNORECASE,
++)
++
++_LAYER_PATTERN = re.compile(
++    r"(?:([2468])\s*层|\b([2468])\s*[-\s]?layer(?:s)?\b)",
++    re.IGNORECASE,
++)
++
++_CURRENT_POWER_PATTERN = re.compile(
++    r"\b\d+(?:\.\d+)?\s*(?:mA|A|mW|W)\b",
++    re.IGNORECASE,
++)
++
++_TEMP_RANGE_PATTERN = re.compile(
++    r"(?:-?\d+\s*(?:~|～|到|to)\s*\+?\d+\s*(?:°C|℃|C)\b|工业级|车规级|industrial\s+grade|automotive\s+grade)",
++    re.IGNORECASE,
++)
++
++
++def _detect_language(text: str) -> str:
++    has_zh = bool(re.search(r"[\u4e00-\u9fff]", text))
++    has_en = bool(re.search(r"[A-Za-z]", text))
++    if has_zh and has_en:
++        return "mixed"
++    if has_zh:
++        return "zh"
++    return "en"
++
++
++def _question_text(lang: str, zh: str, en: str) -> str:
++    return zh if lang in ("zh", "mixed") else en
++
++
++class DeterministicRequirementExtractor:
++    """Offline rule-based requirement extractor (no LLM calls)."""
++
++    def extract(self, requirement: str) -> RequirementSpec:
++        if not isinstance(requirement, str) or not requirement.strip():
++            raise ValueError("Requirement must be a non-empty string")
++
++        text = requirement.strip()
++        lang = _detect_language(text)
++        stated: list[EvidenceItem] = []
++        inferred: list[EvidenceItem] = []
++
++        # 1. Power input
++        power_hits: list[str] = []
++        for label, pattern in _POWER_PATTERNS:
++            m = pattern.search(text)
++            if m:
++                power_hits.append(label)
++                stated.append(EvidenceItem(
++                    field="power_input",
++                    value=label if label != "dc_voltage" else m.group(0).strip(),
++                    origin="user_stated",
++                    evidence=m.group(0),
++                ))
++
++        # 2. Logic voltage
++        m_lv = _LOGIC_VOLTAGE_PATTERN.search(text)
++        if m_lv:
++            stated.append(EvidenceItem(
++                field="logic_voltage",
++                value=m_lv.group(0).strip(),
++                origin="user_stated",
++                evidence=m_lv.group(0),
++            ))
++
++        # 3. MCU / compute
++        mcu_hits: list[str] = []
++        for label, pattern in _MCU_PATTERNS:
++            m = pattern.search(text)
++            if m:
++                mcu_hits.append(label)
++                stated.append(EvidenceItem(
++                    field="mcu_or_compute",
++                    value=m.group(0).strip(),
++                    origin="user_stated",
++                    evidence=m.group(0),
++                ))
++
++        # 4. Sensors & core functions
++        sensor_hits: list[str] = []
++        for label, pattern in _SENSOR_FUNCTION_PATTERNS:
++            m = pattern.search(text)
++            if m:
++                sensor_hits.append(label)
++                stated.append(EvidenceItem(
++                    field="functional_block",
++                    value=label,
++                    origin="user_stated",
++                    evidence=m.group(0),
++                ))
++
++        # 5. External interfaces
++        for label, pattern in _INTERFACE_PATTERNS:
++            m = pattern.search(text)
++            if m:
++                stated.append(EvidenceItem(
++                    field="interface",
++                    value=label,
++                    origin="user_stated",
++                    evidence=m.group(0),
++                ))
++
++        # 6. Board dimensions
++        m_dim = _DIMENSION_PATTERN.search(text)
++        if m_dim:
++            stated.append(EvidenceItem(
++                field="board_dimensions_mm",
++                value=f"{m_dim.group(1)}x{m_dim.group(2)}mm",
++                origin="user_stated",
++                evidence=m_dim.group(0),
++            ))
++
++        # 7. Layer count
++        m_layer = _LAYER_PATTERN.search(text)
++        if m_layer:
++            layers = m_layer.group(1) or m_layer.group(2)
++            stated.append(EvidenceItem(
++                field="layer_count",
++                value=layers,
++                origin="user_stated",
++                evidence=m_layer.group(0),
++            ))
++
++        # 8. Current / power budget
++        m_curr = _CURRENT_POWER_PATTERN.search(text)
++        if m_curr:
++            stated.append(EvidenceItem(
++                field="current_or_power_budget",
++                value=m_curr.group(0).strip(),
++                origin="user_stated",
++                evidence=m_curr.group(0),
++            ))
++
++        # 9. Operating temperature range
++        m_temp = _TEMP_RANGE_PATTERN.search(text)
++        if m_temp:
++            stated.append(EvidenceItem(
++                field="operating_temp_range",
++                value=m_temp.group(0).strip(),
++                origin="user_stated",
++                evidence=m_temp.group(0),
++            ))
++
++        stated_fields = {item.field for item in stated}
++
++        # Engineering inferences (strictly separated from user_stated)
++        if ("usb" in power_hits or "usb_c" in power_hits) and "logic_voltage" not in stated_fields:
++            inferred.append(EvidenceItem(
++                field="voltage_regulation",
++                value="5V USB input likely requires 3.3V LDO/buck regulator for typical MCU/sensor rails",
++                origin="inferred",
++                evidence="Derived from USB power input without explicit logic rail specification",
++            ))
++
++        if "usb_c" in power_hits:
++            inferred.append(EvidenceItem(
++                field="usb_c_cc_resistors",
++                value="USB-C sink typically requires dual 5.1k CC pulldown resistors for 5V negotiation",
++                origin="inferred",
++                evidence="Derived from USB-C input mention",
++            ))
++
++        if any(m in ("ESP32", "ESP32-S3", "ESP32-C3", "STM32", "RP2040", "nRF52") for m in mcu_hits) and "logic_voltage" not in stated_fields:
++            inferred.append(EvidenceItem(
++                field="expected_mcu_rail",
++                value="Selected MCU family typically operates at 3.3V nominal",
++                origin="inferred",
++                evidence=f"Derived from MCU mention: {', '.join(mcu_hits)}",
++            ))
++
++        # Unknown mandatory constraints & open questions
++        unknown_fields: list[str] = []
++        questions: list[OpenQuestion] = []
++
++        checks: tuple[tuple[str, str, str, str, str, bool], ...] = (
++            (
++                "power_input",
++                "q_power_input",
++                "请确认供电方式与输入电压范围（例如 USB-C 5V、12V DC 或单节锂电池）。",
++                "Confirm the power source and input voltage range (e.g. USB-C 5V, 12V DC, or 1S LiPo).",
++                "Required to design input protection and power tree.",
++                True,
++            ),
++            (
++                "logic_voltage",
++                "q_logic_voltage",
++                "请确认板级主逻辑电平（如 3.3V 或 1.8V）及是否需要多电压域。",
++                "Confirm the primary logic voltage rail (e.g. 3.3V or 1.8V) and any level-shifting domains.",
++                "Required for regulator selection and I/O compatibility.",
++                True,
++            ),
++            (
++                "current_or_power_budget",
++                "q_current_budget",
++                "请确认峰值工作电流或功耗预算（如 500mA / 2A）。",
++                "Confirm peak current draw or power budget (e.g. 500mA / 2A).",
++                "Required for regulator sizing, trace width, and thermal margin.",
++                True,
++            ),
++            (
++                "mcu_or_compute",
++                "q_mcu",
++                "请确认目标主控芯片或计算平台（如 ESP32-S3、STM32、RP2040），或是否需要独立采集无主控方案。",
++                "Confirm the target MCU/SoC (e.g. ESP32-S3, STM32, RP2040) or whether this is a hostless sensor module.",
++                "Required for pinout, clock, boot/strap, and programming interface design.",
++                True,
++            ),
++            (
++                "interface",
++                "q_interfaces",
++                "请确认对外通信与调试接口（如 I2C、SPI、UART、SWD、USB 数据）。",
++                "Confirm external communication and debug interfaces (e.g. I2C, SPI, UART, SWD, USB data).",
++                "Required for connector selection, pull-ups, and ESD protection.",
++                True,
++            ),
++            (
++                "board_dimensions_mm",
++                "q_dimensions",
++                "请确认 PCB 外形尺寸、安装孔位置及外壳限高约束。",
++                "Confirm PCB outline dimensions, mounting holes, and enclosure height limits.",
++                "Required before placement and mechanical keepout definition.",
++                False,
++            ),
++            (
++                "layer_count",
++                "q_layers",
++                "请确认目标板层数与板厂工艺约束（如 2 层或 4 层标准工艺）。",
++                "Confirm target PCB layer count and fabrication rules (e.g. 2-layer vs 4-layer).",
++                "Required for impedance control, grounding strategy, and DRC rules.",
++                False,
++            ),
++            (
++                "operating_temp_range",
++                "q_temp_range",
++                "请确认目标工作温度范围与环境等级（消费级 0~70°C 或工业级 -40~85°C）。",
++                "Confirm target operating temperature range (e.g. 0 to 70C commercial vs -40 to 85C industrial).",
++                "Required for component rating and thermal derating.",
++                False,
++            ),
++        )
++
++        for field, qid, zh_q, en_q, reason, blocking in checks:
++            if field not in stated_fields:
++                unknown_fields.append(field)
++                questions.append(OpenQuestion(
++                    id=qid,
++                    field=field,
++                    question=_question_text(lang, zh_q, en_q),
++                    reason=reason,
++                    blocking=blocking,
++                ))
++
++        if sensor_hits:
++            unknown_fields.append("measurement_accuracy_and_sampling_rate")
++            questions.append(OpenQuestion(
++                id="q_sensor_accuracy",
++                field="measurement_accuracy_and_sampling_rate",
++                question=_question_text(
++                    lang,
++                    "请确认传感器的测量精度、量程与采样率要求（如 ±0.1°C、10Hz）。",
++                    "Confirm sensor accuracy, measurement range, and sampling rate requirements (e.g. +/-0.1C at 10Hz).",
++                ),
++                reason="Required to select verified sensor MPNs and analog/digital conditioning.",
++                blocking=True,
++            ))
++
++        has_blocking = any(q.blocking for q in questions)
++        return RequirementSpec(
++            schema_version=1,
++            raw_requirement=text,
++            language=lang,
++            mode="deterministic_rule_baseline",
++            user_stated=tuple(stated),
++            inferred=tuple(inferred),
++            unknown_fields=tuple(unknown_fields),
++            open_questions=tuple(questions),
++            ready_for_schematic=not has_blocking,
++        )
++
++
++def extract_requirements(requirement: str) -> RequirementSpec:
++    """Convenience wrapper using DeterministicRequirementExtractor."""
++    return DeterministicRequirementExtractor().extract(requirement)
+diff --git a/pcb_agent/review.py b/pcb_agent/review.py
+index 0fd01b9..e3865ca 100644
+--- a/pcb_agent/review.py
++++ b/pcb_agent/review.py
+@@ -1,32 +1,223 @@
+-"""Structural checks only; not electrical or manufacturing validation."""
++"""Structural checks only; not electrical (ERC) or manufacturing (DRC) validation."""
++from dataclasses import dataclass
++from typing import Literal
+ from pcb_agent.models import Circuit
+ 
+-def check_structure(circuit: Circuit) -> list[str]:
+-    errors: list[str] = []
+-    pins: dict[str, set[str]] = {}
++Severity = Literal["error", "warning"]
++VALID_SEVERITIES = ("error", "warning")
++
++
++@dataclass(frozen=True)
++class Finding:
++    code: str
++    severity: Severity
++    message: str
++    target: str = ""
++
++    def __post_init__(self) -> None:
++        if self.severity not in VALID_SEVERITIES:
++            raise ValueError(f"Unsupported finding severity: {self.severity!r}")
++
++    def to_dict(self) -> dict[str, str]:
++        return {
++            "code": self.code,
++            "severity": self.severity,
++            "message": self.message,
++            "target": self.target,
++        }
++
++
++def review_structure(circuit: Circuit) -> list[Finding]:
++    """Run deterministic structural checks on a v1 Circuit IR.
++
++    Returns structured findings separated into 'error' and 'warning'.
++    This performs graph/structural validation only and is NOT KiCad ERC/DRC.
++    """
++    findings: list[Finding] = []
++    component_pins: dict[str, set[str]] = {}
++    component_pin_order: list[tuple[str, tuple[str, ...]]] = []
++
+     if not circuit.name.strip():
+-        errors.append("Missing circuit name")
++        findings.append(Finding(
++            code="MISSING_CIRCUIT_NAME",
++            severity="error",
++            message="Missing circuit name",
++            target="circuit",
++        ))
++
+     if not circuit.components:
+-        errors.append("No components")
+-    for c in circuit.components:
+-        if not c.ref.strip() or c.ref in pins:
+-            errors.append(f"Empty or duplicate component ref: {c.ref}")
+-        if not c.pins or any(not p.strip() for p in c.pins) or len(set(c.pins)) != len(c.pins):
+-            errors.append(f"Invalid pins: {c.ref}")
+-        pins[c.ref] = set(c.pins)
+-    names: set[str] = set()
+-    used: set[tuple[str, str]] = set()
+-    for n in circuit.nets:
+-        if not n.name.strip() or n.name in names:
+-            errors.append(f"Empty or duplicate net name: {n.name}")
+-        names.add(n.name)
+-        if len(n.endpoints) < 2:
+-            errors.append(f"Net has fewer than two endpoints: {n.name}")
+-        for e in n.endpoints:
+-            key = (e.ref, e.pin)
+-            if e.ref not in pins or e.pin not in pins[e.ref]:
+-                errors.append(f"Unknown endpoint: {e.ref}.{e.pin}")
+-            if key in used:
+-                errors.append(f"Repeated endpoint: {e.ref}.{e.pin}")
+-            used.add(key)
+-    return errors
++        findings.append(Finding(
++            code="NO_COMPONENTS",
++            severity="error",
++            message="No components",
++            target="circuit",
++        ))
++
++    for comp in circuit.components:
++        ref = comp.ref
++        if not ref.strip():
++            findings.append(Finding(
++                code="EMPTY_COMPONENT_REF",
++                severity="error",
++                message=f"Empty component ref: {ref!r}",
++                target=ref,
++            ))
++            continue
++
++        if ref != ref.strip():
++            findings.append(Finding(
++                code="WHITESPACE_COMPONENT_REF",
++                severity="error",
++                message=f"Component ref has surrounding whitespace: {ref!r}",
++                target=ref,
++            ))
++
++        if ref in component_pins:
++            # Preserve the first component's pin table to avoid cascading false errors.
++            findings.append(Finding(
++                code="DUPLICATE_COMPONENT_REF",
++                severity="error",
++                message=f"Duplicate component ref: {ref}",
++                target=ref,
++            ))
++            continue
++
++        pin_list = comp.pins
++        has_blank_pin = any(not p.strip() for p in pin_list)
++        has_padded_pin = any(p != p.strip() for p in pin_list if p.strip())
++        has_dup_pin = len(set(pin_list)) != len(pin_list)
++        if not pin_list or has_blank_pin or has_dup_pin:
++            findings.append(Finding(
++                code="INVALID_PINS",
++                severity="error",
++                message=f"Invalid pins: {ref}",
++                target=ref,
++            ))
++        elif has_padded_pin:
++            findings.append(Finding(
++                code="WHITESPACE_PIN",
++                severity="error",
++                message=f"Pin identifier has surrounding whitespace on component: {ref}",
++                target=ref,
++            ))
++
++        valid_pins = tuple(dict.fromkeys(p for p in pin_list if p.strip()))
++        component_pins[ref] = set(valid_pins)
++        component_pin_order.append((ref, valid_pins))
++
++        if not comp.footprint.strip():
++            findings.append(Finding(
++                code="MISSING_FOOTPRINT",
++                severity="warning",
++                message=f"Missing footprint: {ref}",
++                target=ref,
++            ))
++
++    seen_nets: set[str] = set()
++    pin_to_net: dict[tuple[str, str], str] = {}
++
++    for net in circuit.nets:
++        net_name = net.name
++        if not net_name.strip():
++            findings.append(Finding(
++                code="EMPTY_NET_NAME",
++                severity="error",
++                message=f"Empty net name: {net_name!r}",
++                target=net_name,
++            ))
++        elif net_name in seen_nets:
++            findings.append(Finding(
++                code="DUPLICATE_NET_NAME",
++                severity="error",
++                message=f"Duplicate net name: {net_name}",
++                target=net_name,
++            ))
++        else:
++            seen_nets.add(net_name)
++            if net_name != net_name.strip():
++                findings.append(Finding(
++                    code="WHITESPACE_NET_NAME",
++                    severity="error",
++                    message=f"Net name has surrounding whitespace: {net_name!r}",
++                    target=net_name,
++                ))
++
++        if len(net.endpoints) < 2:
++            findings.append(Finding(
++                code="NET_TOO_FEW_ENDPOINTS",
++                severity="error",
++                message=f"Net has fewer than two endpoints: {net_name}",
++                target=net_name,
++            ))
++
++        net_seen_endpoints: set[tuple[str, str]] = set()
++        for ep in net.endpoints:
++            key = (ep.ref, ep.pin)
++            target = f"{ep.ref}.{ep.pin}"
++            if ep.ref not in component_pins or ep.pin not in component_pins[ep.ref]:
++                findings.append(Finding(
++                    code="UNKNOWN_ENDPOINT",
++                    severity="error",
++                    message=f"Unknown endpoint: {target}",
++                    target=target,
++                ))
++                continue
++
++            if key in net_seen_endpoints:
++                findings.append(Finding(
++                    code="DUPLICATE_ENDPOINT_IN_NET",
++                    severity="error",
++                    message=f"Duplicate endpoint in net {net_name}: {target}",
++                    target=target,
++                ))
++                continue
++
++            if key in pin_to_net:
++                findings.append(Finding(
++                    code="PIN_CONNECTED_TO_MULTIPLE_NETS",
++                    severity="error",
++                    message=(
++                        f"Endpoint connected to multiple nets ({pin_to_net[key]} and {net_name}): "
++                        f"{target}"
++                    ),
++                    target=target,
++                ))
++                continue
++
++            net_seen_endpoints.add(key)
++            pin_to_net[key] = net_name
++
++    for ref, valid_pins in component_pin_order:
++        for pin in valid_pins:
++            if (ref, pin) not in pin_to_net:
++                target = f"{ref}.{pin}"
++                findings.append(Finding(
++                    code="UNCONNECTED_PIN",
++                    severity="warning",
++                    message=f"Unconnected pin: {target}",
++                    target=target,
++                ))
++
++    return findings
++
++
++def summarize_findings(findings: list[Finding]) -> dict:
++    """Return a JSON-serializable structural review summary."""
++    errors = [f for f in findings if f.severity == "error"]
++    warnings = [f for f in findings if f.severity == "warning"]
++    return {
++        "structural_check": "failed" if errors else "passed",
++        "error_count": len(errors),
++        "warning_count": len(warnings),
++        "errors": [f.message for f in errors],
++        "warnings": [f.message for f in warnings],
++        "findings": [f.to_dict() for f in findings],
++        "erc": "not_run",
++        "drc": "not_run",
++        "production_ready": False,
++    }
++
++
++def check_structure(circuit: Circuit) -> list[str]:
++    """Legacy v1 interface: returns structural error messages only."""
++    return [f.message for f in review_structure(circuit) if f.severity == "error"]
+diff --git a/tests/fixtures/minimal_valid.kicad_sch b/tests/fixtures/minimal_valid.kicad_sch
+new file mode 100644
+index 0000000..b96ec8d
+--- /dev/null
++++ b/tests/fixtures/minimal_valid.kicad_sch
+@@ -0,0 +1,57 @@
++(kicad_sch
++  (version 20231120)
++  (generator "eeschema")
++  (uuid "11111111-2222-3333-4444-555555555555")
++  (paper "A4")
++  (lib_symbols
++    (symbol "Device:R"
++      (property "Reference" "R" (at 0 0 0))
++      (property "Value" "R" (at 0 0 0))
++    )
++  )
++  (symbol
++    (lib_id "Device:R")
++    (at 100 100 0)
++    (unit 1)
++    (in_bom yes)
++    (on_board yes)
++    (dnp no)
++    (uuid "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee1")
++    (property "Reference" "R1" (at 102 100 0))
++    (property "Value" "10k" (at 102 102 0))
++    (property "Footprint" "Resistor_SMD:R_0603_1608Metric" (at 100 100 0))
++    (property "Datasheet" "https://example.invalid/r0603.pdf" (at 100 100 0))
++    (property "MPN" "RC0603FR-0710KL" (at 100 100 0))
++    (pin "1" (uuid "00000000-0000-0000-0000-000000000001"))
++    (pin "2" (uuid "00000000-0000-0000-0000-000000000002"))
++  )
++  (symbol
++    (lib_id "Sensor_Temperature:TMP102")
++    (at 140 100 0)
++    (unit 1)
++    (in_bom yes)
++    (on_board yes)
++    (dnp yes)
++    (uuid "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee2")
++    (property "Reference" "U1" (at 142 100 0))
++    (property "Value" "TMP102" (at 142 102 0))
++    (property "Footprint" "Package_TO_SOT_SMD:SOT-563" (at 140 100 0))
++    (property "Datasheet" "https://example.invalid/tmp102.pdf" (at 140 100 0))
++    (property "Note" "Escaped \"quote\" test" (at 140 100 0))
++    (pin "1" (uuid "00000000-0000-0000-0000-000000000011"))
++    (pin "2" (uuid "00000000-0000-0000-0000-000000000012"))
++    (pin "3" (uuid "00000000-0000-0000-0000-000000000013"))
++  )
++  (label "I2C_SDA" (at 120 100 0))
++  (label "I2C_SCL" (at 120 105 0))
++  (global_label "3V3" (at 90 100 0))
++  (hierarchical_label "TEMP_ALERT" (at 160 100 0))
++  (no_connect (at 150 110))
++  (sheet
++    (at 200 100)
++    (size 30 20)
++    (uuid "ffffffff-0000-0000-0000-000000000001")
++    (property "Sheetname" "Power" (at 200 99 0))
++    (property "Sheetfile" "power.kicad_sch" (at 200 121 0))
++  )
++)
+diff --git a/tests/test_kicad_sexpr.py b/tests/test_kicad_sexpr.py
+new file mode 100644
+index 0000000..303c825
+--- /dev/null
++++ b/tests/test_kicad_sexpr.py
+@@ -0,0 +1,96 @@
++import hashlib
++from pathlib import Path
++import tempfile
++import unittest
++from pcb_agent.ingest.kicad_sexpr import (
++    CONNECTIVITY_STATUS,
++    KiCadLimitError,
++    KiCadParseError,
++    ParseLimits,
++    parse_kicad_schematic_metadata,
++    parse_sexpr,
++)
++
++
++class KiCadSExprTests(unittest.TestCase):
++    def _fixture_path(self) -> Path:
++        return Path(__file__).resolve().parent / "fixtures/minimal_valid.kicad_sch"
++
++    def test_parse_sexpr_basic_and_escapes(self):
++        ast = parse_sexpr('(kicad_sch (property "Note" "line1\\n\\"quoted\\""))')
++        self.assertEqual(ast[0], "kicad_sch")
++        self.assertEqual(ast[1], ["property", "Note", 'line1\n"quoted"'])
++
++    def test_parse_sexpr_malformed_inputs(self):
++        for bad in ("", "   ", "(a (b)", "(a))", "atom", "(a) (b)", '(a "unterminated)'):
++            with self.subTest(bad=bad):
++                with self.assertRaises(KiCadParseError):
++                    parse_sexpr(bad)
++
++    def test_parse_limits_depth_nodes_and_file_size(self):
++        deep = "(" * 10 + "a" + ")" * 10
++        with self.assertRaises(KiCadLimitError):
++            parse_sexpr(deep, limits=ParseLimits(max_depth=5))
++
++        wide = "(" + " ".join(["x"] * 20) + ")"
++        with self.assertRaises(KiCadLimitError):
++            parse_sexpr(wide, limits=ParseLimits(max_nodes=10))
++
++        with tempfile.TemporaryDirectory() as tmp:
++            p = Path(tmp) / "oversize.kicad_sch"
++            p.write_text("(kicad_sch " + "a " * 100 + ")", encoding="utf-8")
++            with self.assertRaises(KiCadLimitError):
++                parse_kicad_schematic_metadata(p, limits=ParseLimits(max_file_bytes=32))
++
++    def test_parse_minimal_valid_schematic_fixture(self):
++        path = self._fixture_path()
++        expected_sha = hashlib.sha256(path.read_bytes()).hexdigest()
++
++        meta = parse_kicad_schematic_metadata(path)
++        self.assertEqual(meta.provenance.sha256, expected_sha)
++        self.assertEqual(meta.provenance.origin, "parsed_fact")
++        self.assertEqual(meta.kicad_version, "20231120")
++        self.assertEqual(meta.generator, "eeschema")
++        self.assertEqual(meta.paper, "A4")
++
++        # Must extract top-level symbol instances only (skipping lib_symbols definitions)
++        self.assertEqual(len(meta.symbols), 2)
++        r1, u1 = meta.symbols
++        self.assertEqual(r1.reference, "R1")
++        self.assertEqual(r1.value, "10k")
++        self.assertEqual(r1.footprint, "Resistor_SMD:R_0603_1608Metric")
++        self.assertEqual(r1.pin_numbers, ("1", "2"))
++        self.assertIs(r1.in_bom, True)
++        self.assertIs(r1.dnp, False)
++        self.assertEqual(dict(r1.properties)["MPN"], "RC0603FR-0710KL")
++
++        self.assertEqual(u1.reference, "U1")
++        self.assertIs(u1.dnp, True)
++        self.assertEqual(dict(u1.properties)["Note"], 'Escaped "quote" test')
++        self.assertEqual(u1.pin_numbers, ("1", "2", "3"))
++
++        # Explicit annotations & sheet references
++        self.assertEqual(meta.labels, ("I2C_SDA", "I2C_SCL"))
++        self.assertEqual(meta.global_labels, ("3V3",))
++        self.assertEqual(meta.hierarchical_labels, ("TEMP_ALERT",))
++        self.assertEqual(meta.no_connect_count, 1)
++        self.assertEqual(len(meta.sheets), 1)
++        self.assertEqual(meta.sheets[0].sheet_name, "Power")
++        self.assertEqual(meta.sheets[0].sheet_file, "power.kicad_sch")
++
++        # Explicit netlist boundary: never guesses nets from geometry
++        self.assertEqual(meta.connectivity_status, CONNECTIVITY_STATUS)
++        payload = meta.to_dict()
++        self.assertNotIn("nets", payload)
++        self.assertEqual(payload["connectivity_status"], CONNECTIVITY_STATUS)
++
++    def test_reject_non_schematic_root(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            p = Path(tmp) / "board.kicad_pcb"
++            p.write_text('(kicad_pcb (version 20240108))', encoding="utf-8")
++            with self.assertRaises(KiCadParseError):
++                parse_kicad_schematic_metadata(p)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_requirements.py b/tests/test_requirements.py
+new file mode 100644
+index 0000000..821a7a3
+--- /dev/null
++++ b/tests/test_requirements.py
+@@ -0,0 +1,71 @@
++import unittest
++from pcb_agent.requirements import (
++    DeterministicRequirementExtractor,
++    EvidenceItem,
++    extract_requirements,
++)
++
++
++class RequirementsTests(unittest.TestCase):
++    def test_chinese_usb_temp_board_extraction(self):
++        spec = extract_requirements("设计一个 USB-C 供电的 ESP32-S3 温度采集板，带 I2C 接口，尺寸 50x30mm")
++        self.assertEqual(spec.language, "mixed")
++        self.assertEqual(spec.mode, "deterministic_rule_baseline")
++
++        stated_fields = {(item.field, item.value) for item in spec.user_stated}
++        self.assertIn(("power_input", "usb_c"), stated_fields)
++        self.assertIn(("mcu_or_compute", "ESP32-S3"), stated_fields)
++        self.assertIn(("functional_block", "temperature_sensing"), stated_fields)
++        self.assertIn(("interface", "I2C"), stated_fields)
++        self.assertIn(("board_dimensions_mm", "50x30mm"), stated_fields)
++        self.assertTrue(all(item.origin == "user_stated" for item in spec.user_stated))
++
++        # Inferred items must be strictly separated from user_stated
++        self.assertTrue(len(spec.inferred) >= 1)
++        self.assertTrue(all(item.origin == "inferred" for item in spec.inferred))
++        self.assertNotIn("logic_voltage", {i.field for i in spec.user_stated})
++
++        # Unspecified mandatory constraints must appear in unknown_fields & open_questions
++        self.assertIn("logic_voltage", spec.unknown_fields)
++        self.assertIn("current_or_power_budget", spec.unknown_fields)
++        self.assertIn("measurement_accuracy_and_sampling_rate", spec.unknown_fields)
++        self.assertFalse(spec.ready_for_schematic)
++
++    def test_english_complete_blocking_constraints(self):
++        spec = DeterministicRequirementExtractor().extract(
++            "Design a 12V DC powered STM32F4 motor controller with 3.3V logic, 2A peak current, "
++            "CAN interface, 4-layer PCB, 80x60mm, -40 to 85C industrial grade."
++        )
++        self.assertEqual(spec.language, "en")
++        self.assertEqual(spec.unknown_fields, ("measurement_accuracy_and_sampling_rate",))
++        # Motor control triggers sensor/function accuracy question; verify English prompt text
++        self.assertTrue(any("Confirm" in q.question for q in spec.open_questions))
++
++    def test_english_ready_when_no_blocking_unknowns(self):
++        spec = extract_requirements(
++            "Build a 5V DC powered RP2040 board with 3.3V logic, 500mA budget, and SPI interface."
++        )
++        self.assertTrue(spec.ready_for_schematic)
++        # Non-blocking unknowns still recorded as unknown, never zero/false
++        self.assertIn("board_dimensions_mm", spec.unknown_fields)
++        self.assertIn("layer_count", spec.unknown_fields)
++        self.assertTrue(all(not q.blocking for q in spec.open_questions))
++
++    def test_serialization_and_validation(self):
++        spec = extract_requirements("设计 USB 供电的温度采集板")
++        payload = spec.to_dict()
++        self.assertEqual(payload["schema_version"], 1)
++        self.assertIsInstance(payload["user_stated"], list)
++        self.assertIsInstance(payload["inferred"], list)
++        self.assertIsInstance(payload["unknown_fields"], list)
++        self.assertIsInstance(payload["open_questions"], list)
++
++        with self.assertRaises(ValueError):
++            extract_requirements("   ")
++
++        with self.assertRaises(ValueError):
++            EvidenceItem(field="x", value="y", origin="guessed")  # type: ignore[arg-type]
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_review.py b/tests/test_review.py
+new file mode 100644
+index 0000000..63c07d7
+--- /dev/null
++++ b/tests/test_review.py
+@@ -0,0 +1,131 @@
++import unittest
++from pcb_agent.models import Circuit, Component, Endpoint, Net
++from pcb_agent.review import Finding, check_structure, review_structure, summarize_findings
++
++
++class ReviewTests(unittest.TestCase):
++    def _clean_circuit(self) -> Circuit:
++        return Circuit(
++            name="Clean test",
++            components=(
++                Component(ref="R1", value="1k", pins=("1", "2"), footprint="Resistor_SMD:R_0603"),
++                Component(ref="J1", value="Conn", pins=("1", "2"), footprint="Connector:PinHeader_1x02"),
++            ),
++            nets=(
++                Net(name="N1", endpoints=(Endpoint("R1", "1"), Endpoint("J1", "1"))),
++                Net(name="N2", endpoints=(Endpoint("R1", "2"), Endpoint("J1", "2"))),
++            ),
++        )
++
++    def test_clean_circuit_no_findings(self):
++        findings = review_structure(self._clean_circuit())
++        self.assertEqual(findings, [])
++        self.assertEqual(check_structure(self._clean_circuit()), [])
++
++    def test_missing_footprint_is_warning_and_keeps_legacy_pass(self):
++        circuit = Circuit(
++            name="No footprint",
++            components=(
++                Component(ref="R1", value="1k", pins=("1", "2"), footprint=""),
++                Component(ref="J1", value="Conn", pins=("1", "2"), footprint="Connector:Hdr2"),
++            ),
++            nets=(
++                Net(name="N1", endpoints=(Endpoint("R1", "1"), Endpoint("J1", "1"))),
++                Net(name="N2", endpoints=(Endpoint("R1", "2"), Endpoint("J1", "2"))),
++            ),
++        )
++        findings = review_structure(circuit)
++        self.assertEqual(len(findings), 1)
++        self.assertEqual(findings[0].code, "MISSING_FOOTPRINT")
++        self.assertEqual(findings[0].severity, "warning")
++        self.assertEqual(findings[0].target, "R1")
++        # Legacy API returns errors only
++        self.assertEqual(check_structure(circuit), [])
++
++    def test_duplicate_ref_does_not_overwrite_first_component_pins(self):
++        circuit = Circuit(
++            name="Dup ref",
++            components=(
++                Component(ref="R1", value="1k", pins=("1", "2"), footprint="FP1"),
++                Component(ref="R1", value="2k", pins=("A", "B"), footprint="FP2"),
++                Component(ref="J1", value="Conn", pins=("1", "2"), footprint="FP3"),
++            ),
++            nets=(
++                Net(name="N1", endpoints=(Endpoint("R1", "1"), Endpoint("J1", "1"))),
++                Net(name="N2", endpoints=(Endpoint("R1", "2"), Endpoint("J1", "2"))),
++            ),
++        )
++        findings = review_structure(circuit)
++        codes = [f.code for f in findings]
++        self.assertIn("DUPLICATE_COMPONENT_REF", codes)
++        # First R1's pins ("1", "2") must remain valid, no cascading UNKNOWN_ENDPOINT
++        self.assertNotIn("UNKNOWN_ENDPOINT", codes)
++
++    def test_distinguishes_same_net_duplicate_vs_cross_net_short(self):
++        same_net_dup = Circuit(
++            name="Same net dup",
++            components=(
++                Component(ref="R1", value="1k", pins=("1", "2"), footprint="FP1"),
++                Component(ref="J1", value="Conn", pins=("1", "2"), footprint="FP2"),
++            ),
++            nets=(
++                Net(
++                    name="N1",
++                    endpoints=(Endpoint("R1", "1"), Endpoint("R1", "1"), Endpoint("J1", "1")),
++                ),
++                Net(name="N2", endpoints=(Endpoint("R1", "2"), Endpoint("J1", "2"))),
++            ),
++        )
++        same_codes = [f.code for f in review_structure(same_net_dup)]
++        self.assertIn("DUPLICATE_ENDPOINT_IN_NET", same_codes)
++        self.assertNotIn("PIN_CONNECTED_TO_MULTIPLE_NETS", same_codes)
++
++        cross_net = Circuit(
++            name="Cross net",
++            components=(
++                Component(ref="R1", value="1k", pins=("1", "2"), footprint="FP1"),
++                Component(ref="J1", value="Conn", pins=("1", "2"), footprint="FP2"),
++            ),
++            nets=(
++                Net(name="N1", endpoints=(Endpoint("R1", "1"), Endpoint("J1", "1"))),
++                Net(name="N2", endpoints=(Endpoint("R1", "1"), Endpoint("J1", "2"))),
++            ),
++        )
++        cross_codes = [f.code for f in review_structure(cross_net)]
++        self.assertIn("PIN_CONNECTED_TO_MULTIPLE_NETS", cross_codes)
++        self.assertNotIn("DUPLICATE_ENDPOINT_IN_NET", cross_codes)
++
++    def test_unconnected_pin_warning(self):
++        circuit = Circuit(
++            name="Floating pin",
++            components=(
++                Component(ref="U1", value="IC", pins=("1", "2", "3"), footprint="SOIC-8"),
++                Component(ref="J1", value="Conn", pins=("1", "2"), footprint="Hdr2"),
++            ),
++            nets=(
++                Net(name="N1", endpoints=(Endpoint("U1", "1"), Endpoint("J1", "1"))),
++                Net(name="N2", endpoints=(Endpoint("U1", "2"), Endpoint("J1", "2"))),
++            ),
++        )
++        findings = review_structure(circuit)
++        unconnected = [f for f in findings if f.code == "UNCONNECTED_PIN"]
++        self.assertEqual(len(unconnected), 1)
++        self.assertEqual(unconnected[0].severity, "warning")
++        self.assertEqual(unconnected[0].target, "U1.3")
++        self.assertEqual(check_structure(circuit), [])
++
++    def test_summarize_findings_and_invalid_severity(self):
++        summary = summarize_findings(review_structure(self._clean_circuit()))
++        self.assertEqual(summary["structural_check"], "passed")
++        self.assertEqual(summary["error_count"], 0)
++        self.assertEqual(summary["warning_count"], 0)
++        self.assertEqual(summary["erc"], "not_run")
++        self.assertEqual(summary["drc"], "not_run")
++        self.assertFalse(summary["production_ready"])
++
++        with self.assertRaises(ValueError):
++            Finding(code="X", severity="critical", message="bad")  # type: ignore[arg-type]
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.39.5
