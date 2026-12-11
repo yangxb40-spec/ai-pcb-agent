@@ -26,7 +26,7 @@ def run(args, cwd, log, timeout=300):
 
 
 def git(repo, *args):
-    return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+    return subprocess.check_output(["git", *args], cwd=repo, encoding="utf-8").strip()
 
 
 def sha256(path):
