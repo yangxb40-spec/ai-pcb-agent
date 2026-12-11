@@ -1,7 +1,8 @@
 """Zero-dependency bounded S-expression parser and KiCad schematic metadata extractor.
 
 Security & electrical boundaries:
-- Enforces file size, nesting depth, and node count limits on untrusted inputs.
+- Enforces file size (before loading full file), nesting depth, and node count limits
+  on untrusted inputs.
 - Extracts component properties, explicit annotations, and SHA-256 provenance only.
 - NEVER infers electrical connectivity from wire geometry or visual proximity;
   authoritative connectivity must come from real KiCad CLI netlist exports.
@@ -146,6 +147,22 @@ _ESCAPE_MAP = {
     '"': '"',
     "\\": "\\",
 }
+
+
+def _read_bounded_bytes(file_path: Path, max_file_bytes: int) -> bytes:
+    """Read at most max_file_bytes + 1 bytes so oversized files never load fully."""
+    stat_size = file_path.stat().st_size
+    if stat_size > max_file_bytes:
+        raise KiCadLimitError(
+            f"File size {stat_size} exceeds max_file_bytes ({max_file_bytes})"
+        )
+    with file_path.open("rb") as fh:
+        raw = fh.read(max_file_bytes + 1)
+    if len(raw) > max_file_bytes:
+        raise KiCadLimitError(
+            f"File size exceeds max_file_bytes ({max_file_bytes})"
+        )
+    return raw
 
 
 def parse_sexpr(text: str, limits: ParseLimits | None = None) -> list[SExprNode]:
@@ -302,11 +319,7 @@ def parse_kicad_schematic_metadata(
     """Parse a KiCad .kicad_sch file for bounded metadata and SHA-256 provenance."""
     cfg = limits or ParseLimits()
     file_path = Path(path)
-    raw = file_path.read_bytes()
-    if len(raw) > cfg.max_file_bytes:
-        raise KiCadLimitError(
-            f"File size {len(raw)} exceeds max_file_bytes ({cfg.max_file_bytes})"
-        )
+    raw = _read_bounded_bytes(file_path, cfg.max_file_bytes)
 
     digest = hashlib.sha256(raw).hexdigest()
     try:

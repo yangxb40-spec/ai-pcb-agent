@@ -2,6 +2,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from pcb_agent.ingest.kicad_sexpr import (
     CONNECTIVITY_STATUS,
     KiCadLimitError,
@@ -41,6 +42,65 @@ class KiCadSExprTests(unittest.TestCase):
             p.write_text("(kicad_sch " + "a " * 100 + ")", encoding="utf-8")
             with self.assertRaises(KiCadLimitError):
                 parse_kicad_schematic_metadata(p, limits=ParseLimits(max_file_bytes=32))
+
+    def test_file_size_exact_limit_and_limit_plus_one(self):
+        payload = b'(kicad_sch (version 20231120) (generator "eeschema"))'
+        exact_size = len(payload)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            exact_path = Path(tmp) / "exact.kicad_sch"
+            exact_path.write_bytes(payload)
+            meta = parse_kicad_schematic_metadata(
+                exact_path, limits=ParseLimits(max_file_bytes=exact_size)
+            )
+            self.assertEqual(meta.provenance.size_bytes, exact_size)
+            self.assertEqual(meta.provenance.sha256, hashlib.sha256(payload).hexdigest())
+
+            plus_one_path = Path(tmp) / "plus_one.kicad_sch"
+            plus_one_path.write_bytes(payload + b" ")
+            with self.assertRaises(KiCadLimitError):
+                parse_kicad_schematic_metadata(
+                    plus_one_path, limits=ParseLimits(max_file_bytes=exact_size)
+                )
+
+    def test_bounded_read_enforced_before_full_file_load(self):
+        payload = b'(kicad_sch (version 20231120))'
+        limit = 16
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "too_big.kicad_sch"
+            p.write_bytes(payload)
+            # Ensure fast-fail via stat() rejects before even opening the file
+            with patch.object(Path, "open", side_effect=AssertionError("Should not open oversized file")):
+                with self.assertRaises(KiCadLimitError):
+                    parse_kicad_schematic_metadata(p, limits=ParseLimits(max_file_bytes=limit))
+
+            # Also verify bounded read(limit + 1) when stat() reports a smaller size (TOCTOU/growing file)
+            read_sizes: list[int] = []
+            real_open = Path.open
+
+            class _SpyFile:
+                def __init__(self, inner):
+                    self._inner = inner
+
+                def __enter__(self):
+                    self._inner.__enter__()
+                    return self
+
+                def __exit__(self, exc_type, exc, tb):
+                    return self._inner.__exit__(exc_type, exc, tb)
+
+                def read(self, size=-1):
+                    read_sizes.append(size)
+                    return self._inner.read(size)
+
+            class _FakeStat:
+                st_size = 0
+
+            with patch.object(Path, "stat", return_value=_FakeStat()):
+                with patch.object(Path, "open", lambda self, *a, **kw: _SpyFile(real_open(self, *a, **kw))):
+                    with self.assertRaises(KiCadLimitError):
+                        parse_kicad_schematic_metadata(p, limits=ParseLimits(max_file_bytes=limit))
+            self.assertEqual(read_sizes, [limit + 1])
 
     def test_parse_minimal_valid_schematic_fixture(self):
         path = self._fixture_path()

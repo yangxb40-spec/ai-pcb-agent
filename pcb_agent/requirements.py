@@ -1,7 +1,9 @@
 """Deterministic bilingual (ZH/EN) hardware requirement extraction baseline.
 
-Separates explicit user-stated requirements, engineering inferences, and
-unknown constraints so missing values are never silently treated as false or zero.
+Separates explicit user-stated requirements, user-stated exclusions, engineering
+inferences, unresolved conflicts, and unknown constraints so missing values are
+never silently treated as false or zero, and unresolved contradictions block
+schematic readiness.
 """
 from dataclasses import dataclass
 import re
@@ -50,6 +52,22 @@ class OpenQuestion:
 
 
 @dataclass(frozen=True)
+class ConflictItem:
+    field: str
+    values: tuple[str, ...]
+    reason: str
+    evidence: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict:
+        return {
+            "field": self.field,
+            "values": list(self.values),
+            "reason": self.reason,
+            "evidence": list(self.evidence),
+        }
+
+
+@dataclass(frozen=True)
 class RequirementSpec:
     schema_version: int
     raw_requirement: str
@@ -60,6 +78,8 @@ class RequirementSpec:
     unknown_fields: tuple[str, ...]
     open_questions: tuple[OpenQuestion, ...]
     ready_for_schematic: bool
+    excluded: tuple[EvidenceItem, ...] = ()
+    conflicts: tuple[ConflictItem, ...] = ()
 
     def to_dict(self) -> dict:
         return {
@@ -68,7 +88,9 @@ class RequirementSpec:
             "language": self.language,
             "mode": self.mode,
             "user_stated": [item.to_dict() for item in self.user_stated],
+            "excluded": [item.to_dict() for item in self.excluded],
             "inferred": [item.to_dict() for item in self.inferred],
+            "conflicts": [c.to_dict() for c in self.conflicts],
             "unknown_fields": list(self.unknown_fields),
             "open_questions": [q.to_dict() for q in self.open_questions],
             "ready_for_schematic": self.ready_for_schematic,
@@ -79,46 +101,50 @@ class RequirementExtractor(Protocol):
     def extract(self, requirement: str) -> RequirementSpec: ...
 
 
+# ASCII token boundary helpers that also work cleanly when adjacent to CJK characters.
+_AL = r"(?<![A-Za-z0-9_])"
+_AR = r"(?![A-Za-z0-9_])"
+
 _POWER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("usb_c", re.compile(r"(?:USB[\s-]*C|Type[\s-]*C)", re.IGNORECASE)),
-    ("usb", re.compile(r"\bUSB\b|USB(?=\s*供电|接口|电源)", re.IGNORECASE)),
-    ("poe", re.compile(r"\bPoE\b|以太网供电", re.IGNORECASE)),
-    ("battery_lipo", re.compile(r"\bLi[\s-]?Po\b|\b18650\b|锂电池|电池供电|battery", re.IGNORECASE)),
-    ("dc_voltage", re.compile(r"\b(?:5|9|12|15|24|48)\s*V(?:\s*DC)?\b", re.IGNORECASE)),
+    ("usb_c", re.compile(rf"{_AL}(?:USB[\s-]*C|Type[\s-]*C){_AR}", re.IGNORECASE)),
+    ("usb", re.compile(rf"{_AL}USB(?![\s-]*C{_AR}){_AR}", re.IGNORECASE)),
+    ("poe", re.compile(rf"(?:{_AL}PoE{_AR}|以太网供电)", re.IGNORECASE)),
+    ("battery_lipo", re.compile(rf"(?:{_AL}Li[\s-]?Po{_AR}|{_AL}18650{_AR}|锂电池|电池供电|{_AL}battery{_AR})", re.IGNORECASE)),
+    ("dc_voltage", re.compile(rf"{_AL}(?:5|9|12|15|24|48)\s*V(?:\s*DC)?(?![\s]*(?:logic|逻辑)){_AR}", re.IGNORECASE)),
 )
 
 _LOGIC_VOLTAGE_PATTERN = re.compile(
-    r"(?:\b3\.3\s*V\b|\b3V3\b|\b1\.8\s*V\b|\b1V8\b|\b5\s*V\s*(?:logic|逻辑))",
+    rf"(?:{_AL}3\.3\s*V{_AR}|{_AL}3V3{_AR}|{_AL}1\.8\s*V{_AR}|{_AL}1V8{_AR}|{_AL}5\s*V\s*(?:logic|逻辑))",
     re.IGNORECASE,
 )
 
 _MCU_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("ESP32-S3", re.compile(r"\bESP32[\s-]*S3\b", re.IGNORECASE)),
-    ("ESP32-C3", re.compile(r"\bESP32[\s-]*C3\b", re.IGNORECASE)),
-    ("ESP32", re.compile(r"\bESP32\b(?!\s*[-_]?[SC]\d)", re.IGNORECASE)),
-    ("STM32", re.compile(r"\bSTM32[A-Z0-9]*\b", re.IGNORECASE)),
-    ("RP2040", re.compile(r"\bRP2040\b", re.IGNORECASE)),
-    ("nRF52", re.compile(r"\bnRF52\d*\b", re.IGNORECASE)),
+    ("ESP32-S3", re.compile(rf"{_AL}ESP32[\s-]*S3{_AR}", re.IGNORECASE)),
+    ("ESP32-C3", re.compile(rf"{_AL}ESP32[\s-]*C3{_AR}", re.IGNORECASE)),
+    ("ESP32", re.compile(rf"{_AL}ESP32(?![\s-]*[SC]\d){_AR}", re.IGNORECASE)),
+    ("STM32", re.compile(rf"{_AL}STM32[A-Z0-9]*{_AR}", re.IGNORECASE)),
+    ("RP2040", re.compile(rf"{_AL}RP2040{_AR}", re.IGNORECASE)),
+    ("nRF52", re.compile(rf"{_AL}nRF52\d*{_AR}", re.IGNORECASE)),
 )
 
 _SENSOR_FUNCTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("temperature_sensing", re.compile(r"温度|测温|temperature|thermal|NTC|PT100|TMP\d+|SHT\d+", re.IGNORECASE)),
-    ("humidity_sensing", re.compile(r"湿度|humidity|SHT\d+", re.IGNORECASE)),
-    ("imu_motion", re.compile(r"\bIMU\b|陀螺仪|加速度|accelerometer|gyroscope", re.IGNORECASE)),
-    ("pressure_sensing", re.compile(r"气压|压力传感器|pressure\s+sensor|barometer", re.IGNORECASE)),
-    ("motor_control", re.compile(r"电机|步进|无刷|motor|stepper|BLDC", re.IGNORECASE)),
-    ("relay_switching", re.compile(r"继电器|relay", re.IGNORECASE)),
+    ("temperature_sensing", re.compile(rf"(?:温度|测温|{_AL}temperature{_AR}|{_AL}thermal{_AR}|{_AL}NTC{_AR}|{_AL}PT100{_AR}|{_AL}TMP\d+{_AR}|{_AL}SHT\d+{_AR})", re.IGNORECASE)),
+    ("humidity_sensing", re.compile(rf"(?:湿度|{_AL}humidity{_AR}|{_AL}SHT\d+{_AR})", re.IGNORECASE)),
+    ("imu_motion", re.compile(rf"(?:{_AL}IMU{_AR}|陀螺仪|加速度|{_AL}accelerometer{_AR}|{_AL}gyroscope{_AR})", re.IGNORECASE)),
+    ("pressure_sensing", re.compile(rf"(?:气压|压力传感器|{_AL}pressure\s+sensor{_AR}|{_AL}barometer{_AR})", re.IGNORECASE)),
+    ("motor_control", re.compile(rf"(?:电机|步进|无刷|{_AL}motor{_AR}|{_AL}stepper{_AR}|{_AL}BLDC{_AR})", re.IGNORECASE)),
+    ("relay_switching", re.compile(rf"(?:继电器|{_AL}relay{_AR})", re.IGNORECASE)),
 )
 
 _INTERFACE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("I2C", re.compile(r"\bI2C\b|\bIIC\b", re.IGNORECASE)),
-    ("SPI", re.compile(r"\bSPI\b", re.IGNORECASE)),
-    ("UART", re.compile(r"\bUART\b|串口", re.IGNORECASE)),
-    ("RS485", re.compile(r"\bRS[\s-]?485\b", re.IGNORECASE)),
-    ("CAN", re.compile(r"\bCAN(?:\s*FD)?\b", re.IGNORECASE)),
-    ("Wi-Fi", re.compile(r"\bWi[\s-]?Fi\b", re.IGNORECASE)),
-    ("BLE", re.compile(r"\bBLE\b|蓝牙|Bluetooth", re.IGNORECASE)),
-    ("Ethernet", re.compile(r"\bEthernet\b|以太网", re.IGNORECASE)),
+    ("I2C", re.compile(rf"(?:{_AL}I2C{_AR}|{_AL}IIC{_AR})", re.IGNORECASE)),
+    ("SPI", re.compile(rf"{_AL}SPI{_AR}", re.IGNORECASE)),
+    ("UART", re.compile(rf"(?:{_AL}UART{_AR}|串口)", re.IGNORECASE)),
+    ("RS485", re.compile(rf"{_AL}RS[\s-]?485{_AR}", re.IGNORECASE)),
+    ("CAN", re.compile(rf"{_AL}CAN(?:\s*FD)?{_AR}", re.IGNORECASE)),
+    ("Wi-Fi", re.compile(rf"{_AL}Wi[\s-]?Fi{_AR}", re.IGNORECASE)),
+    ("BLE", re.compile(rf"(?:{_AL}BLE{_AR}|蓝牙|{_AL}Bluetooth{_AR})", re.IGNORECASE)),
+    ("Ethernet", re.compile(rf"(?:{_AL}Ethernet{_AR}|以太网)", re.IGNORECASE)),
 )
 
 _DIMENSION_PATTERN = re.compile(
@@ -127,17 +153,38 @@ _DIMENSION_PATTERN = re.compile(
 )
 
 _LAYER_PATTERN = re.compile(
-    r"(?:([2468])\s*层|\b([2468])\s*[-\s]?layer(?:s)?\b)",
+    rf"(?:([2468])\s*层|{_AL}([2468])\s*[-\s]?layer(?:s)?{_AR})",
     re.IGNORECASE,
 )
 
 _CURRENT_POWER_PATTERN = re.compile(
-    r"\b\d+(?:\.\d+)?\s*(?:mA|A|mW|W)\b",
+    rf"{_AL}\d+(?:\.\d+)?\s*(?:mA|A|mW|W){_AR}",
     re.IGNORECASE,
 )
 
 _TEMP_RANGE_PATTERN = re.compile(
-    r"(?:-?\d+\s*(?:~|～|到|to)\s*\+?\d+\s*(?:°C|℃|C)\b|工业级|车规级|industrial\s+grade|automotive\s+grade)",
+    r"(?:-?\d+\s*(?:~|～|到|to)\s*\+?\d+\s*(?:°C|℃|C)(?![A-Za-z0-9_])|工业级|车规级|industrial\s+grade|automotive\s+grade)",
+    re.IGNORECASE,
+)
+
+# Split into clauses on punctuation (preserving decimal points like 3.3V) and contrastive pivots.
+_CLAUSE_SPLIT_PATTERN = re.compile(
+    r"(?:(?<!\d)\.(?!\d)|[。!！?？;；,，\n]+|\b(?:but|however|instead\s+of|rather\s+than)\b|但(?:是)?|不过|而非|而不是|改为|换成)",
+    re.IGNORECASE,
+)
+
+_NEGATION_PREFIX_PATTERN = re.compile(
+    r"(?:"
+    r"\b(?:do\s+not|don['’]t|cannot|can['’]t|must\s+not|mustn['’]t|should\s+not|shouldn['’]t|"
+    r"never|no|not|without|avoid|avoiding|exclude|excluding|forbid|prohibit|prohibiting)\b"
+    r"|不要使用|不使用|不要用|不用|不要|不可使用|不可用|不能使用|不能用|"
+    r"禁止使用|禁止|禁用|避免使用|避免|排除|去除|去掉|不含|不带|无需|不需要"
+    r")",
+    re.IGNORECASE,
+)
+
+_NEGATION_SUFFIX_PATTERN = re.compile(
+    r"^\s*(?:禁用|禁止|排除|不可用|不要|\b(?:excluded|prohibited|forbidden|not\s+allowed)\b)",
     re.IGNORECASE,
 )
 
@@ -156,6 +203,45 @@ def _question_text(lang: str, zh: str, en: str) -> str:
     return zh if lang in ("zh", "mixed") else en
 
 
+def _split_clauses(text: str) -> list[str]:
+    return [part.strip() for part in _CLAUSE_SPLIT_PATTERN.split(text) if part.strip()]
+
+
+def _is_negated_match(clause: str, match: re.Match[str]) -> bool:
+    prefix = clause[:match.start()]
+    suffix = clause[match.end():]
+    if _NEGATION_PREFIX_PATTERN.search(prefix):
+        return True
+    if _NEGATION_SUFFIX_PATTERN.search(suffix):
+        return True
+    return False
+
+
+def _canonical_value(field: str, value: str) -> str:
+    norm = re.sub(r"\s+", "", value).lower()
+    if field == "logic_voltage":
+        if norm in ("3.3v", "3v3"):
+            return "3.3v"
+        if norm in ("1.8v", "1v8"):
+            return "1.8v"
+        if norm.startswith("5v"):
+            return "5v"
+    if field == "power_input":
+        if norm.endswith("vdc"):
+            return norm[:-2]
+    return norm
+
+
+def _values_contradict(field: str, pos_val: str, exc_val: str) -> bool:
+    p = _canonical_value(field, pos_val)
+    e = _canonical_value(field, exc_val)
+    if p == e:
+        return True
+    if field == "power_input" and {p, e} == {"usb", "usb_c"}:
+        return True
+    return False
+
+
 class DeterministicRequirementExtractor:
     """Offline rule-based requirement extractor (no LLM calls)."""
 
@@ -165,113 +251,142 @@ class DeterministicRequirementExtractor:
 
         text = requirement.strip()
         lang = _detect_language(text)
+        clauses = _split_clauses(text)
         stated: list[EvidenceItem] = []
+        excluded: list[EvidenceItem] = []
         inferred: list[EvidenceItem] = []
 
-        # 1. Power input
-        power_hits: list[str] = []
-        for label, pattern in _POWER_PATTERNS:
-            m = pattern.search(text)
-            if m:
-                power_hits.append(label)
-                stated.append(EvidenceItem(
-                    field="power_input",
-                    value=label if label != "dc_voltage" else m.group(0).strip(),
-                    origin="user_stated",
-                    evidence=m.group(0),
-                ))
+        stated_seen: set[tuple[str, str]] = set()
+        excluded_seen: set[tuple[str, str]] = set()
 
-        # 2. Logic voltage
-        m_lv = _LOGIC_VOLTAGE_PATTERN.search(text)
-        if m_lv:
-            stated.append(EvidenceItem(
-                field="logic_voltage",
-                value=m_lv.group(0).strip(),
-                origin="user_stated",
-                evidence=m_lv.group(0),
-            ))
+        def record(field: str, value: str, clause: str, match: re.Match[str]) -> None:
+            canon = _canonical_value(field, value)
+            if _is_negated_match(clause, match):
+                key = (field, canon)
+                if key not in excluded_seen:
+                    excluded_seen.add(key)
+                    excluded.append(EvidenceItem(
+                        field=field,
+                        value=value,
+                        origin="user_stated",
+                        evidence=clause,
+                    ))
+            else:
+                key = (field, canon)
+                if key not in stated_seen:
+                    stated_seen.add(key)
+                    stated.append(EvidenceItem(
+                        field=field,
+                        value=value,
+                        origin="user_stated",
+                        evidence=match.group(0),
+                    ))
 
-        # 3. MCU / compute
-        mcu_hits: list[str] = []
-        for label, pattern in _MCU_PATTERNS:
-            m = pattern.search(text)
-            if m:
-                mcu_hits.append(label)
-                stated.append(EvidenceItem(
-                    field="mcu_or_compute",
-                    value=m.group(0).strip(),
-                    origin="user_stated",
-                    evidence=m.group(0),
-                ))
+        for clause in clauses:
+            # 1. Power input
+            for label, pattern in _POWER_PATTERNS:
+                for m in pattern.finditer(clause):
+                    val = label if label != "dc_voltage" else m.group(0).strip()
+                    record("power_input", val, clause, m)
 
-        # 4. Sensors & core functions
-        sensor_hits: list[str] = []
-        for label, pattern in _SENSOR_FUNCTION_PATTERNS:
-            m = pattern.search(text)
-            if m:
-                sensor_hits.append(label)
-                stated.append(EvidenceItem(
-                    field="functional_block",
-                    value=label,
-                    origin="user_stated",
-                    evidence=m.group(0),
-                ))
+            # 2. Logic voltage
+            for m in _LOGIC_VOLTAGE_PATTERN.finditer(clause):
+                record("logic_voltage", m.group(0).strip(), clause, m)
 
-        # 5. External interfaces
-        for label, pattern in _INTERFACE_PATTERNS:
-            m = pattern.search(text)
-            if m:
-                stated.append(EvidenceItem(
-                    field="interface",
-                    value=label,
-                    origin="user_stated",
-                    evidence=m.group(0),
-                ))
+            # 3. MCU / compute
+            for _, pattern in _MCU_PATTERNS:
+                for m in pattern.finditer(clause):
+                    record("mcu_or_compute", m.group(0).strip(), clause, m)
 
-        # 6. Board dimensions
-        m_dim = _DIMENSION_PATTERN.search(text)
-        if m_dim:
-            stated.append(EvidenceItem(
-                field="board_dimensions_mm",
-                value=f"{m_dim.group(1)}x{m_dim.group(2)}mm",
-                origin="user_stated",
-                evidence=m_dim.group(0),
-            ))
+            # 4. Sensors & core functions
+            for label, pattern in _SENSOR_FUNCTION_PATTERNS:
+                for m in pattern.finditer(clause):
+                    record("functional_block", label, clause, m)
 
-        # 7. Layer count
-        m_layer = _LAYER_PATTERN.search(text)
-        if m_layer:
-            layers = m_layer.group(1) or m_layer.group(2)
-            stated.append(EvidenceItem(
-                field="layer_count",
-                value=layers,
-                origin="user_stated",
-                evidence=m_layer.group(0),
-            ))
+            # 5. External interfaces
+            for label, pattern in _INTERFACE_PATTERNS:
+                for m in pattern.finditer(clause):
+                    record("interface", label, clause, m)
 
-        # 8. Current / power budget
-        m_curr = _CURRENT_POWER_PATTERN.search(text)
-        if m_curr:
-            stated.append(EvidenceItem(
-                field="current_or_power_budget",
-                value=m_curr.group(0).strip(),
-                origin="user_stated",
-                evidence=m_curr.group(0),
-            ))
+            # 6. Board dimensions
+            for m in _DIMENSION_PATTERN.finditer(clause):
+                record("board_dimensions_mm", f"{m.group(1)}x{m.group(2)}mm", clause, m)
 
-        # 9. Operating temperature range
-        m_temp = _TEMP_RANGE_PATTERN.search(text)
-        if m_temp:
-            stated.append(EvidenceItem(
-                field="operating_temp_range",
-                value=m_temp.group(0).strip(),
-                origin="user_stated",
-                evidence=m_temp.group(0),
-            ))
+            # 7. Layer count
+            for m in _LAYER_PATTERN.finditer(clause):
+                layers = m.group(1) or m.group(2)
+                record("layer_count", layers, clause, m)
+
+            # 8. Current / power budget
+            for m in _CURRENT_POWER_PATTERN.finditer(clause):
+                record("current_or_power_budget", m.group(0).strip(), clause, m)
+
+            # 9. Operating temperature range
+            for m in _TEMP_RANGE_PATTERN.finditer(clause):
+                record("operating_temp_range", m.group(0).strip(), clause, m)
 
         stated_fields = {item.field for item in stated}
+        power_hits = [item.value for item in stated if item.field == "power_input"]
+        mcu_hits = [item.value for item in stated if item.field == "mcu_or_compute"]
+        sensor_hits = [item.value for item in stated if item.field == "functional_block"]
 
-        # Engineering inferences (strictly separated from user_stated)
+        # Conflict & ambiguity detection (conservative: unresolved conflicts block readiness)
+        conflicts: list[ConflictItem] = []
+        questions: list[OpenQuestion] = []
+
+        # (a) Direct contradiction: same field/value is both requested and excluded
+        for pos in stated:
+            for exc in excluded:
+                if pos.field == exc.field and _values_contradict(pos.field, pos.value, exc.value):
+                    conflicts.append(ConflictItem(
+                        field=pos.field,
+                        values=(pos.value, f"not:{exc.value}"),
+                        reason=f"Contradictory requirement on {pos.field}: both requested and excluded.",
+                        evidence=(pos.evidence, exc.evidence),
+                    ))
+                    questions.append(OpenQuestion(
+                        id=f"q_conflict_{pos.field}_{len(conflicts)}",
+                        field=pos.field,
+                        question=_question_text(
+                            lang,
+                            f"需求中对 {pos.field} 存在冲突（同时包含“{pos.value}”与排除“{exc.value}”），请确认最终方案。",
+                            f"Conflicting constraints detected for {pos.field} (both '{pos.value}' and excluding '{exc.value}'); confirm the intended requirement.",
+                        ),
+                        reason="Unresolved contradiction blocks schematic design.",
+                        blocking=True,
+                    ))
+
+        # (b) Exclusive / ambiguous multi-value fields without explicit resolution
+        exclusive_fields = (
+            ("power_input", "Multiple distinct power inputs stated without priority/OR-ing specification."),
+            ("logic_voltage", "Multiple logic voltage rails stated without domain/level-shifting specification."),
+            ("layer_count", "Conflicting PCB layer counts specified."),
+            ("board_dimensions_mm", "Conflicting PCB board dimensions specified."),
+        )
+        for field_name, reason in exclusive_fields:
+            items = [item for item in stated if item.field == field_name]
+            if len(items) > 1:
+                vals = tuple(item.value for item in items)
+                evs = tuple(item.evidence for item in items)
+                conflicts.append(ConflictItem(
+                    field=field_name,
+                    values=vals,
+                    reason=reason,
+                    evidence=evs,
+                ))
+                questions.append(OpenQuestion(
+                    id=f"q_ambiguous_{field_name}",
+                    field=field_name,
+                    question=_question_text(
+                        lang,
+                        f"检测到多个 {field_name} 约束（{', '.join(vals)}），请明确主用方案或双路/多域切换规则。",
+                        f"Multiple {field_name} values detected ({', '.join(vals)}); confirm which applies or how they coexist.",
+                    ),
+                    reason=reason,
+                    blocking=True,
+                ))
+
+        # Engineering inferences (strictly from non-excluded positive requirements)
         if ("usb" in power_hits or "usb_c" in power_hits) and "logic_voltage" not in stated_fields:
             inferred.append(EvidenceItem(
                 field="voltage_regulation",
@@ -288,7 +403,10 @@ class DeterministicRequirementExtractor:
                 evidence="Derived from USB-C input mention",
             ))
 
-        if any(m in ("ESP32", "ESP32-S3", "ESP32-C3", "STM32", "RP2040", "nRF52") for m in mcu_hits) and "logic_voltage" not in stated_fields:
+        if (
+            any(m.upper().startswith(("ESP32", "STM32", "RP2040", "NRF52")) for m in mcu_hits)
+            and "logic_voltage" not in stated_fields
+        ):
             inferred.append(EvidenceItem(
                 field="expected_mcu_rail",
                 value="Selected MCU family typically operates at 3.3V nominal",
@@ -298,7 +416,6 @@ class DeterministicRequirementExtractor:
 
         # Unknown mandatory constraints & open questions
         unknown_fields: list[str] = []
-        questions: list[OpenQuestion] = []
 
         checks: tuple[tuple[str, str, str, str, str, bool], ...] = (
             (
@@ -392,7 +509,7 @@ class DeterministicRequirementExtractor:
                 blocking=True,
             ))
 
-        has_blocking = any(q.blocking for q in questions)
+        has_blocking = any(q.blocking for q in questions) or bool(conflicts)
         return RequirementSpec(
             schema_version=1,
             raw_requirement=text,
@@ -403,6 +520,8 @@ class DeterministicRequirementExtractor:
             unknown_fields=tuple(unknown_fields),
             open_questions=tuple(questions),
             ready_for_schematic=not has_blocking,
+            excluded=tuple(excluded),
+            conflicts=tuple(conflicts),
         )
 
 
