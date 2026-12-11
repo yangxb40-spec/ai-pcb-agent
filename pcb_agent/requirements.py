@@ -169,15 +169,15 @@ _TEMP_RANGE_PATTERN = re.compile(
 
 # Split into clauses on punctuation (preserving decimal points like 3.3V) and contrastive pivots.
 _CLAUSE_SPLIT_PATTERN = re.compile(
-    r"(?:(?<!\d)\.(?!\d)|[。!！?？;；,，\n]+|\b(?:but|however|instead\s+of|rather\s+than)\b|但(?:是)?|不过|而非|而不是|改为|换成)",
+    r"(?:(?<!\d)\.(?!\d)|[。!！?？;；,，\n]+|\b(?:but|however)\b|但(?:是)?|不过|改为|换成|(?=\b(?:instead\s+of|rather\s+than)\b|而非|而不是))",
     re.IGNORECASE,
 )
 
 _NEGATION_PREFIX_PATTERN = re.compile(
     r"(?:"
     r"\b(?:do\s+not|don['’]t|cannot|can['’]t|must\s+not|mustn['’]t|should\s+not|shouldn['’]t|"
-    r"never|no|not|without|avoid|avoiding|exclude|excluding|forbid|prohibit|prohibiting)\b"
-    r"|不要使用|不使用|不要用|不用|不要|不可使用|不可用|不能使用|不能用|"
+    r"never|no|not|without|avoid|avoiding|exclude|excluding|forbid|prohibit|prohibiting|instead\s+of|rather\s+than)\b"
+    r"|而非|而不是|不要使用|不使用|不要用|不用|不要|不可使用|不可用|不能使用|不能用|"
     r"禁止使用|禁止|禁用|避免使用|避免|排除|去除|去掉|不含|不带|无需|不需要"
     r")",
     re.IGNORECASE,
