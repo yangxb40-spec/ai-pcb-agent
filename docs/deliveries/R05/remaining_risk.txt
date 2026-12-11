@@ -1,0 +1,4 @@
+Input: USB-C 5V RP2040 3.3V logic 500mA SPI
+ready_for_schematic=False
+conflicts=[('power_input', ('usb_c', '5V'))]
+Expected clarification of connector + voltage semantics, not automatic dual-power conflict. Conservative false block; not fixed in this round.

@@ -1,0 +1,5 @@
+# Frozen prompt protocol review
+
+Task design evaluation: objective 2, no duplication 2, directness 2, efficiency 1, boundaries 2, acceptance 2 = 11/12. Score recorded retrospectively, not separately before the first inspection; this is a process deviation, not a certified preflight pass. Scope was stated before work: verify ZIP, targeted fixes, test, synchronize only existing PR. No protocol edits.
+
+Post-round: objective 2, duplication 2, directness 2, efficiency 1, boundaries 2, acceptance 1 = 10/12. Efficiency limited by DNS and manual connector-to-container source bridge. Acceptance point deducted because full integrated suite / real checks remain blocked. Original Gemini 49 reported tests, independent 16 incoming tests, 3 failing then 19 passing after fix; required independent verification and defect reproduction, not duplicate development. Five cumulative changed paths, two follow-up paths. No unnecessary new PR or resending Gemini prompt. No estimated time savings. Next round use existing runner once with exact SHAs, not another handoff or new runner. Final acceptance remains pending.
