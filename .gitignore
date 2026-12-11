@@ -11,4 +11,5 @@ build/
 dist/
 node_modules/
 workspace/
+.pcb-agent-run-*/
 *.log
