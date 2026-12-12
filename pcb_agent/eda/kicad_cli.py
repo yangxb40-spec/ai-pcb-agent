@@ -111,6 +111,7 @@ class RunReport:
     stdout: str = ""
     stderr: str = ""
     provenance_scope: str = "root file only; dependent files and settings not attested"
+    schematic_parity_requested: bool = False
     production_ready: bool = False
 
 
@@ -148,14 +149,14 @@ class KiCadCLIAdapter:
     def run_erc(self, source):
         return self._run("erc", source)
 
-    def run_drc(self, source):
-        return self._run("drc", source)
+    def run_drc(self, source, *, schematic_parity=False):
+        return self._run("drc", source, schematic_parity=schematic_parity)
 
     def export_netlist(self, source):
         return self._run("netlist", source)
 
-    def _run(self, operation, source):
-        r = RunReport(operation)
+    def _run(self, operation, source, *, schematic_parity=False):
+        r = RunReport(operation, schematic_parity_requested=schematic_parity)
         try:
             path = self._source(source, ".kicad_pcb" if operation == "drc" else ".kicad_sch")
             r.input_file = str(path)
@@ -167,6 +168,9 @@ class KiCadCLIAdapter:
                 args = ["sch", "export", "netlist", "--format", "kicadxml"]
             else:
                 args = ["sch" if operation == "erc" else "pcb", operation, "--format", "json", "--severity-all", "--exit-code-violations"]
+            if operation == "drc" and schematic_parity:
+                self._source(path.with_suffix(".kicad_sch"), ".kicad_sch")
+                args.append("--schematic-parity")
             r.command = [str(self.executable), *args, "--output", str(output), str(path)]
             p = self._call(r.command)
             r.exit_code, r.stdout, r.stderr = p.returncode, p.stdout, p.stderr
