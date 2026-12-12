@@ -1,0 +1,9 @@
+test_conflict (test_verify_integration.RunnerTests.test_conflict) ... ok
+test_failed_suite (test_verify_integration.RunnerTests.test_failed_suite) ... ok
+test_git_machine_output_has_explicit_utf8_encoding (test_verify_integration.RunnerTests.test_git_machine_output_has_explicit_utf8_encoding) ... ok
+test_success (test_verify_integration.RunnerTests.test_success) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 3.715s
+
+OK

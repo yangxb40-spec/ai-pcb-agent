@@ -1,0 +1,24 @@
+test_bounded_read_enforced_before_full_file_load (test_kicad_sexpr.KiCadSExprTests.test_bounded_read_enforced_before_full_file_load) ... ok
+test_file_size_exact_limit_and_limit_plus_one (test_kicad_sexpr.KiCadSExprTests.test_file_size_exact_limit_and_limit_plus_one) ... ok
+test_parse_limits_depth_nodes_and_file_size (test_kicad_sexpr.KiCadSExprTests.test_parse_limits_depth_nodes_and_file_size) ... ok
+test_parse_minimal_valid_schematic_fixture (test_kicad_sexpr.KiCadSExprTests.test_parse_minimal_valid_schematic_fixture) ... ok
+test_parse_sexpr_basic_and_escapes (test_kicad_sexpr.KiCadSExprTests.test_parse_sexpr_basic_and_escapes) ... ok
+test_parse_sexpr_malformed_inputs (test_kicad_sexpr.KiCadSExprTests.test_parse_sexpr_malformed_inputs) ... ok
+test_reject_non_schematic_root (test_kicad_sexpr.KiCadSExprTests.test_reject_non_schematic_root) ... ok
+test_contrastive_exclusion_chinese (test_r05_contrast.ContrastExclusionTests.test_contrastive_exclusion_chinese) ... ok
+test_contrastive_exclusion_english_instead_of (test_r05_contrast.ContrastExclusionTests.test_contrastive_exclusion_english_instead_of) ... ok
+test_contrastive_exclusion_english_rather_than (test_r05_contrast.ContrastExclusionTests.test_contrastive_exclusion_english_rather_than) ... ok
+test_ambiguous_multi_power_or_layer_conflict_blocks_readiness (test_requirements.RequirementsTests.test_ambiguous_multi_power_or_layer_conflict_blocks_readiness) ... ok
+test_chinese_negated_usb_not_promoted_to_power_input (test_requirements.RequirementsTests.test_chinese_negated_usb_not_promoted_to_power_input) ... ok
+test_chinese_usb_temp_board_extraction (test_requirements.RequirementsTests.test_chinese_usb_temp_board_extraction) ... ok
+test_direct_contradiction_blocks_schematic_readiness (test_requirements.RequirementsTests.test_direct_contradiction_blocks_schematic_readiness) ... ok
+test_english_complete_blocking_constraints (test_requirements.RequirementsTests.test_english_complete_blocking_constraints) ... ok
+test_english_negated_usb_not_promoted_to_power_input (test_requirements.RequirementsTests.test_english_negated_usb_not_promoted_to_power_input) ... ok
+test_english_ready_when_no_blocking_unknowns (test_requirements.RequirementsTests.test_english_ready_when_no_blocking_unknowns) ... ok
+test_negated_only_power_input_stays_unknown_and_blocks (test_requirements.RequirementsTests.test_negated_only_power_input_stays_unknown_and_blocks) ... ok
+test_serialization_and_validation (test_requirements.RequirementsTests.test_serialization_and_validation) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 0.007s
+
+OK

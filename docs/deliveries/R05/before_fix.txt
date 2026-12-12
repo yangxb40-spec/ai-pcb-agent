@@ -1,0 +1,47 @@
+test_contrastive_exclusion_chinese (test_r05_contrast.ContrastExclusionTests.test_contrastive_exclusion_chinese) ... FAIL
+test_contrastive_exclusion_english_instead_of (test_r05_contrast.ContrastExclusionTests.test_contrastive_exclusion_english_instead_of) ... FAIL
+test_contrastive_exclusion_english_rather_than (test_r05_contrast.ContrastExclusionTests.test_contrastive_exclusion_english_rather_than) ... FAIL
+
+======================================================================
+FAIL: test_contrastive_exclusion_chinese (test_r05_contrast.ContrastExclusionTests.test_contrastive_exclusion_chinese)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/r05-work/tests/test_r05_contrast.py", line 14, in test_contrastive_exclusion_chinese
+    self._assert_exclusion("使用 SPI 而非 UART。")
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/r05-work/tests/test_r05_contrast.py", line 21, in _assert_exclusion
+    self.assertEqual(stated, {"SPI"})
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+AssertionError: Items in the first set but not the second:
+'UART'
+
+======================================================================
+FAIL: test_contrastive_exclusion_english_instead_of (test_r05_contrast.ContrastExclusionTests.test_contrastive_exclusion_english_instead_of)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/r05-work/tests/test_r05_contrast.py", line 8, in test_contrastive_exclusion_english_instead_of
+    self._assert_exclusion("Use SPI instead of UART.")
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/r05-work/tests/test_r05_contrast.py", line 21, in _assert_exclusion
+    self.assertEqual(stated, {"SPI"})
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+AssertionError: Items in the first set but not the second:
+'UART'
+
+======================================================================
+FAIL: test_contrastive_exclusion_english_rather_than (test_r05_contrast.ContrastExclusionTests.test_contrastive_exclusion_english_rather_than)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/mnt/data/r05-work/tests/test_r05_contrast.py", line 11, in test_contrastive_exclusion_english_rather_than
+    self._assert_exclusion("Use SPI rather than UART.")
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/data/r05-work/tests/test_r05_contrast.py", line 21, in _assert_exclusion
+    self.assertEqual(stated, {"SPI"})
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^
+AssertionError: Items in the first set but not the second:
+'UART'
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.003s
+
+FAILED (failures=3)

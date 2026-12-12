@@ -1,0 +1,76 @@
+{
+  "base_commit": "0298fd139497bc0f2741ff337a9c6968fe1dfbef",
+  "main": "ceb43e966ba3b247bdcaa177e01bcfe8fe4fb64a",
+  "pr2": "c1ad63ebced529f602acb93c4f38bdfc5d0c0243",
+  "gemini_local_commit": "f26e6a40981257ac5d4219176b79261ccec87d8f",
+  "gemini_import": "b0ae0e947a374832649c48c207cf32d85c692676",
+  "pr3_final": "81d3ded428fafb4a7140481fb399b4256a0dbf9e",
+  "pr4": "68b779844380b6982323462ce412a43cdcd7edf2",
+  "files": {
+    "HANDOFF.md": {
+      "size_bytes": 2040,
+      "sha256": "22b934b7a422f4fba73542905dfe2441422ce1403627065b2ead825e530dfac8"
+    },
+    "NEXT_TASKS.md": {
+      "size_bytes": 1979,
+      "sha256": "c8f229c43a1d57d6fff8641eef7a6fd981908b9f1d9aaf0871cbd8bc3278fa4e"
+    },
+    "PROMPT_RETROSPECTIVE.md": {
+      "size_bytes": 1108,
+      "sha256": "9be1af59894e31ffe4e696833044149ea34c651f82f12c7f958a11c3b48390da"
+    },
+    "TEST_REPORT.md": {
+      "size_bytes": 969,
+      "sha256": "10f46040cb7847c2565ab62afdcf18c3a68ead876b067805ae1aaf0e75ce50b5"
+    },
+    "before_fix.txt": {
+      "size_bytes": 2808,
+      "sha256": "3823179f2f67e0de5ec7084cbeffe36d164271ca1166b5f257556301267d0469"
+    },
+    "changes.patch": {
+      "size_bytes": 34508,
+      "sha256": "e8d8c02fdfd46b3ebc146b467d96f44e6b6bcae3683b5c4e24514861404e282a"
+    },
+    "gemini_original.patch": {
+      "size_bytes": 32889,
+      "sha256": "22f0ed082f34d0e89e1d7817cf315a3526ca38992607cd870a9223d030538f6b"
+    },
+    "incoming_focused_tests.txt": {
+      "size_bytes": 2236,
+      "sha256": "cf97ebc45ed42d72cde5c80027e2adc29024807e2bbc3846ac4c8b4ba3771c91"
+    },
+    "remaining_risk.txt": {
+      "size_bytes": 258,
+      "sha256": "acdcef2528e27b431facd84318ab2e45a1d5ed4d7d1017a481df6c62a358e23a"
+    },
+    "source/pcb_agent/ingest/kicad_sexpr.py": {
+      "size_bytes": 12014,
+      "sha256": "780fff06d93932d590694b9d97e139853a89c516d57c7adae3ee0f9dd19beb4a",
+      "git_blob_sha": "19afd4fd465e98fe133baa40134aec8d6db6c06f"
+    },
+    "source/pcb_agent/requirements.py": {
+      "size_bytes": 22358,
+      "sha256": "c21d739b8e8ead235139f9cef46f8a68b394e70a066db21bbfbcd8ace241978d",
+      "git_blob_sha": "afa319f2d935ca7cec99d9f7a3c5f55c7f3f21b2"
+    },
+    "source/tests/test_kicad_sexpr.py": {
+      "size_bytes": 6716,
+      "sha256": "5ffce3e6c9904e6374acf72924221f29c32467e9f484ec12573232b301e6f894",
+      "git_blob_sha": "78cea64fd0f0fcff7b39188023c4bed896e9f1ec"
+    },
+    "source/tests/test_r05_contrast.py": {
+      "size_bytes": 1033,
+      "sha256": "0f2065bca2bf0d6f181f849eef6177f048bca6adae4cfe8f4e8984265e13c867",
+      "git_blob_sha": "5e0476951de10db27ea0750b1d0e4df1823e7c0e"
+    },
+    "source/tests/test_requirements.py": {
+      "size_bytes": 6114,
+      "sha256": "a8cd152cc2a1fe062d9404d9574883202409c38b80093129fa0d28cb6a9f4bb3",
+      "git_blob_sha": "074344ef424992dde3692c791b9b088c846d9a76"
+    },
+    "test_output.txt": {
+      "size_bytes": 2642,
+      "sha256": "50b6a9ff37ac81793e0709ccd8ad810d56f4509ca9c0d21de59b96854060dd4f"
+    }
+  }
+}
