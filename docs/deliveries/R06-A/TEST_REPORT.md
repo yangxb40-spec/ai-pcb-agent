@@ -1,0 +1,5 @@
+# R06-A actual tests
+
+Linux Python 3.13.5; reconstructed exact R05 functional snapshot from the prior verified delivery, not a fresh GitHub clone (DNS unavailable). Current main's functional blobs match the snapshot before this change. `python -m unittest discover -s tests -v`: 82/82 passed in 4.058 s (78 inherited, 4 added). `git diff --cached --check` passed. Three modified/new Python blob IDs matched remote before commit.
+
+The four new tests cover opt-in, expected topology plus bad resistor and wrong LED pin, simulated clean/failed pipeline, and parity flag with missing/matching schematic. Mock clean results are not hardware evidence. No actual Gordian, real KiCad, model API or Windows execution in this round. Cloud lacks cargo and kicad-cli; available Java is 21, not Gordian README's Java 25. Real compatibility, ignored-rule behavior, and KiCad parity semantics require a real local run. R05 actual Windows 78/78 and negative ERC/DRC remain valid only for its pinned tree. No new manufacturing outputs or data admission.
