@@ -1,0 +1,40 @@
+{
+  "schema": "r06-fixed-led/v1",
+  "supply": {
+    "nominal_v": 5.0,
+    "min_v": 4.75,
+    "max_v": 5.25
+  },
+  "ambient": {
+    "min_c": 0,
+    "max_c": 50
+  },
+  "application": "ordinary_status_indicator",
+  "reverse_connection": "forbidden",
+  "board": {
+    "copper_layers": 2
+  },
+  "parts": {
+    "J1": {
+      "mpn": "B2B-XH-A",
+      "pins": {
+        "1": "+5V",
+        "2": "GND"
+      }
+    },
+    "R1": {
+      "mpn": "RC1206FR-07330RL",
+      "pins": {
+        "1": "+5V",
+        "2": "LED_A"
+      }
+    },
+    "D1": {
+      "mpn": "WP7113ID",
+      "pins": {
+        "1": "GND",
+        "2": "LED_A"
+      }
+    }
+  }
+}
