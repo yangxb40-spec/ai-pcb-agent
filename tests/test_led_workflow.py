@@ -225,6 +225,33 @@ class WorkflowTests(unittest.TestCase):
         code, result, _ = self.invoke(timeout=121)
         self.assertEqual((code, result["diagnostics"][0]["code"]), (1, "TIMEOUT_REJECTED"))
 
+    def test_post_export_snapshot_covers_renderer(self):
+        def exported(project, destination, cli, renderer, evidence, timeout):
+            destination.mkdir()
+            return {str(index): {} for index in range(17)}
+        with patch.object(workflow, "_exports", side_effect=exported):
+            code, result, _ = self.invoke(export=True, renderer=self.renderer)
+        self.assertEqual(code, 0)
+        self.assertEqual(result["steps"]["post_export_dependencies"]["status"], "PASS")
+        self.assertIn("renderer", result["dependencies"]["before"])
+        self.assertEqual(result["dependencies"]["before"], result["dependencies"]["after"])
+
+    def test_post_export_mutation_blocks_success(self):
+        for target in ("project", "renderer"):
+            with self.subTest(target=target):
+                def exported(project, destination, cli, renderer, evidence, timeout):
+                    destination.mkdir()
+                    if target == "project":
+                        (project / "indicator.kicad_pcb").write_text("changed", encoding="utf-8")
+                    else:
+                        self.renderer.write_bytes(b"changed renderer")
+                    return {str(index): {} for index in range(17)}
+                with patch.object(workflow, "_exports", side_effect=exported):
+                    code, result, _ = self.invoke(export=True, renderer=self.renderer)
+                self.assertEqual((code, result["status"]), (3, "TOOL_ERROR"))
+                self.assertEqual(result["diagnostics"][0]["code"], "NATIVE_DEPENDENCY_CHANGED")
+                self.assertNotEqual(result["status"], "PASS")
+
     def test_help(self):
         with patch("sys.stdout", new_callable=io.StringIO) as stdout:
             with self.assertRaises(SystemExit) as raised:

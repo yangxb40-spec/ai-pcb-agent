@@ -1,0 +1,14 @@
+{
+  "schema": "r07-defect-matrix/v1",
+  "items": [
+    {"id": "F01", "status": "CORRECTED", "cause": "50°C absolute-TCR maximum resistance and derived characteristic current were wrong", "action": "Rmax50=334.13325 ohm; Iest50=7.474562917638398 mA; retain original and add revision", "verification": "test_design_candidate corrected_rmax; full 152/152"},
+    {"id": "F02", "status": "CORRECTED", "cause": "Post-export success did not re-attest native inputs and actual PDF renderer", "action": "Hash native files, libraries, CLI and renderer again after export; fail on mutation", "verification": "positive/negative legacy and R07 workflow regressions; real post_export_dependencies PASS"},
+    {"id": "E10_AND_SAME_ORIGIN", "status": "CORRECTED", "cause": "Power/data roles, negation scope and alternative supplies were conflated", "action": "USB-C plus explicit 5V is complementary; USB data-only is interface; preserve not-only; bound negation; alternatives remain unresolved", "verification": "bilingual old and new requirement tests; full 152/152"},
+    {"id": "C01-B01", "status": "BLOCKED_UNCHANGED", "cause": "No admitted local PDF renderer", "action": "Do not install a tool or infer recovery from the central supplement", "verification": "15 actual KiCad outputs; schematic.png and layout.png absent"},
+    {"id": "R07-ROUTE-01", "status": "DETERMINISTIC_REPAIR_PASS", "cause": "Initial GND return segment passed through D1 anode", "observed": "Real DRC shorting_items and solder_mask_bridge; no export", "action": "Route second return branch below D1 anode", "verification": "Real ERC, DRC+parity, XML and readback PASS; no AI-repair claim"},
+    {"id": "R07-GEOMETRY-02", "status": "DETERMINISTIC_REPAIR_PASS", "cause": "Default numeric formatting shortened two track endpoint coordinates by 0.0005 mm", "observed": "Independent track/pad readback rejected the difference", "action": "Use 12-significant-digit coordinate serialization", "verification": "Exact native and export readback; real DRC+parity PASS"},
+    {"id": "R07-MODEL", "status": "BLOCKED", "cause": "No separately authorized and admitted product design model", "action": "Provider defaults closed; deterministic and MOCK results explicitly distinguished", "verification": "calls=0; actual_cost=0"},
+    {"id": "E07", "status": "UNKNOWN_UNCHANGED", "cause": "No physical thermal, optical, finished-hole or assembly evidence", "action": "No manufactured counterexample or fabricated measurement", "verification": "G-KNOW remains UNKNOWN"}
+  ],
+  "production_ready": false
+}

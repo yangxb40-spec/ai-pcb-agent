@@ -115,5 +115,54 @@ class RequirementsTests(unittest.TestCase):
             EvidenceItem(field="x", value="y", origin="guessed")  # type: ignore[arg-type]
 
 
+    def test_usb_c_explicit_5v_is_one_compatible_power_requirement(self):
+        spec = extract_requirements(
+            "Use USB-C 5V powered RP2040 with 3.3V logic, 500mA budget and SPI interface."
+        )
+        power = [item.value for item in spec.user_stated if item.field == "power_input"]
+        self.assertEqual(power, ["usb_c", "5V"])
+        self.assertFalse(any(c.field == "power_input" for c in spec.conflicts))
+        self.assertTrue(spec.ready_for_schematic)
+
+    def test_usb_data_only_is_interface_not_power(self):
+        spec = extract_requirements(
+            "Use USB-C data-only and 12V DC powered RP2040 with 3.3V logic, 500mA budget and SPI interface."
+        )
+        power = [item.value for item in spec.user_stated if item.field == "power_input"]
+        interfaces = [item.value for item in spec.user_stated if item.field == "interface"]
+        self.assertEqual(power, ["12V DC"])
+        self.assertIn("USB_DATA", interfaces)
+        self.assertNotIn("usb_c", power)
+
+    def test_chinese_usb_data_only_is_not_power(self):
+        spec = extract_requirements("USB-C仅用于数据，采用12V供电，RP2040，3.3V逻辑，500mA，SPI接口。")
+        self.assertEqual([i.value for i in spec.user_stated if i.field == "power_input"], ["12V"])
+        self.assertIn("USB_DATA", [i.value for i in spec.user_stated if i.field == "interface"])
+
+    def test_not_only_is_additive_not_negation(self):
+        spec = extract_requirements("Use not only USB-C 5V but also 12V DC with RP2040.")
+        stated = [item.value for item in spec.user_stated if item.field == "power_input"]
+        excluded = [item.value for item in spec.excluded if item.field == "power_input"]
+        self.assertIn("usb_c", stated)
+        self.assertNotIn("usb_c", excluded)
+
+    def test_negation_does_not_leak_across_later_positive_verb(self):
+        spec = extract_requirements("Do not use UART and use I2C with RP2040.")
+        self.assertIn("UART", [item.value for item in spec.excluded if item.field == "interface"])
+        self.assertIn("I2C", [item.value for item in spec.user_stated if item.field == "interface"])
+        self.assertNotIn("I2C", [item.value for item in spec.excluded if item.field == "interface"])
+
+    def test_interface_not_required_suffix_is_exclusion(self):
+        spec = extract_requirements("UART is not required; I2C is required with RP2040.")
+        self.assertIn("UART", [item.value for item in spec.excluded if item.field == "interface"])
+        self.assertIn("I2C", [item.value for item in spec.user_stated if item.field == "interface"])
+
+    def test_alternative_power_inputs_require_confirmation(self):
+        spec = extract_requirements("Use USB-C 5V or 12V DC with RP2040.")
+        self.assertTrue(any(c.field == "power_input" for c in spec.conflicts))
+        self.assertTrue(any(q.blocking and q.field == "power_input" for q in spec.open_questions))
+        self.assertFalse(spec.ready_for_schematic)
+
+
 if __name__ == "__main__":
     unittest.main()
