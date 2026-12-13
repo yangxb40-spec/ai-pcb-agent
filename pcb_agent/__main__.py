@@ -2,10 +2,15 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 from pcb_agent.agents.orchestrator import MasterAgent
 from pcb_agent.models import Circuit
 
 def main() -> int:
+    # Dispatch before the legacy parser so design options are not consumed as legacy options.
+    if len(sys.argv) > 1 and sys.argv[1] == "design":
+        from pcb_agent.design.workflow import main as design_main
+        return design_main(sys.argv[2:])
     parser = argparse.ArgumentParser(prog="pcb_agent")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("plan").add_argument("requirement")

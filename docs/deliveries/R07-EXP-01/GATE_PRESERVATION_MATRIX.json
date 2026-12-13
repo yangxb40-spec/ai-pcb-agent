@@ -1,0 +1,29 @@
+{
+  "schema": "r07-gate-preservation/v1",
+  "r06_stage_status": "PARTIAL_HOLD_UNCHANGED",
+  "r07_status": "EXPERIMENT_CANDIDATE_PARTIAL",
+  "gates": [
+    {"gate": "G-T0", "status": "PASS_SCOPED", "evidence": "Existing Windows, Git, KiCad 10.0.8 and library inventory; no install or added cost"},
+    {"gate": "G-KNOW", "status": "UNKNOWN", "evidence": "Physical, optical, thermal, hole and assembly acceptance remain unknown"},
+    {"gate": "G-ENC", "status": "INHERITED_PASS_WITH_R07_REGRESSIONS", "evidence": "E10 and same-origin tests added without weakening old tests"},
+    {"gate": "G-ENTRY", "status": "ORIGINAL_BLOCKED_PRESERVED", "evidence": "Original Windows fixed-LED entry remains BLOCKED/2; new deterministic entry is separately observed"},
+    {"gate": "G-NATIVE", "status": "R07_NATIVE_PASS", "evidence": "Five components/four nets; actual KiCad project generated from validated candidate"},
+    {"gate": "G-READ", "status": "R07_NATIVE_PASS", "evidence": "Candidate-driven schematic/PCB/XML/pad/route readback"},
+    {"gate": "G-ERC", "status": "R07_NATIVE_PASS", "evidence": "KiCad 10.0.8; complete severities; no violations"},
+    {"gate": "G-DRC", "status": "R07_NATIVE_PASS", "evidence": "KiCad 10.0.8; complete severities; no violations"},
+    {"gate": "G-PARITY", "status": "R07_NATIVE_PASS", "evidence": "schematic_parity=[]; wrong-connection negative rejected"},
+    {"gate": "G-NET", "status": "R07_NATIVE_PASS", "evidence": "Five components/four named networks; ten exact pin mappings"},
+    {"gate": "G-EXPORT", "status": "BLOCKED", "evidence": "15/17 local outputs pass; two derived PNG previews remain blocked; central supplement not relabelled"},
+    {"gate": "G-TEST", "status": "PASS", "evidence": "Windows unittest discovery 152/152 exit 0; inherited 117 retained"},
+    {"gate": "G-DELIVERY", "status": "CANDIDATE_ONLY", "evidence": "Actual outer receipt records GitHub and ZIP verification; central acceptance is not self-assigned"},
+    {"gate": "E01_GORDIAN", "status": "BLOCKED_UNCHANGED", "evidence": "No admitted executable/Java/model backend; no installation"},
+    {"gate": "E07", "status": "UNKNOWN_UNCHANGED", "evidence": "No physical validation"},
+    {"gate": "R07-REQ", "status": "PASS_LIMITED_DOMAIN", "evidence": "Bilingual admitted request plus conflict/unknown/extra-field rejection"},
+    {"gate": "R07-MODEL", "status": "BLOCKED", "evidence": "No authorized product model; zero calls and zero added cost"},
+    {"gate": "R07-IR", "status": "PASS_DETERMINISTIC_AND_MOCK", "evidence": "Circuit v1 plus strict candidate/knowledge/provenance checks; no MODEL_OBSERVED claim"},
+    {"gate": "R07-NEW", "status": "PARTIAL", "evidence": "Native positive and negative cases plus 15 real exports; complete output set and model closure remain blocked"},
+    {"gate": "R07-REPAIR", "status": "DETERMINISTIC_REPAIR_PASS", "evidence": "Actual route defect and precision defect repaired; no AI repair claim"},
+    {"gate": "HK06", "status": "N/A", "evidence": "No approved equal-condition A/B; no trial manufactured"}
+  ],
+  "production_ready": false
+}

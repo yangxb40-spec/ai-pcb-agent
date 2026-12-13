@@ -1,0 +1,61 @@
+{
+  "schema": "r07-exp01-calculations/v1",
+  "status": "F01_CORRECTED_THEORY_ONLY",
+  "corrects": {
+    "file": "docs/deliveries/R06-STAGE-01-C01/CALCULATIONS.json",
+    "parent_commit": "34255bcf057ead5c87a33dc935c51c662a9bd39e",
+    "old_rmax_50c_ohm": 332.46675,
+    "old_current_estimate_50c_ma": 7.5120293984285635,
+    "original_file_changed": false
+  },
+  "conditions": {
+    "supply_v": [4.75, 5.0, 5.25],
+    "ambient_c": [0, 50],
+    "resistance_nominal_ohm": 330,
+    "initial_tolerance": 0.01,
+    "tcr_absolute_per_c": 0.0001,
+    "tcr_reference_c": 25,
+    "maximum_ambient_delta_from_reference_c": 25,
+    "branch_count": 2,
+    "values_are_per_branch": true
+  },
+  "derived": {
+    "rmin_50c_ohm": 325.88325,
+    "rmax_0c_ohm": 334.13325,
+    "rmax_50c_ohm": 334.13325,
+    "nominal_current_ma_at_vf_1v9": 9.393939393939394,
+    "nominal_resistor_power_mw_at_vf_1v9": 29.121212121212124,
+    "maximum_current_ma_with_vf_between_zero_and_supply": 16.110063956953906,
+    "maximum_resistor_power_mw": 84.57783577400801,
+    "resistor_nameplate_load_fraction": 0.33831134309603206,
+    "maximum_led_power_mw_by_power_transfer_bound": 21.144458943502004,
+    "vf_max_characteristic_shift_estimate_0c_v": 2.3475,
+    "vf_max_characteristic_shift_estimate_50c_v": 2.2525,
+    "current_estimate_0c_ma": 7.190245209059561,
+    "current_estimate_50c_ma": 7.474562917638398
+  },
+  "formulas": {
+    "resistance": "R(T)=330*(1 +/- 0.01)*(1 +/- 0.0001*abs(T-25))",
+    "rmax_50c": "330*1.01*(1+0.0001*25)=334.13325 ohm",
+    "current": "I=(Vs-Vf)/R",
+    "resistor_power": "PR=I^2*R; conservative maximum Vs^2/Rmin",
+    "led_power_bound": "PLED=(Vs-Vf)*Vf/R; maximum Vs^2/(4*Rmin)",
+    "current_characteristic_estimate": "Vf_max_est(T)=2.3-0.0019*(T-25); I_est=(4.75-Vf_max_est)/Rmax(T)",
+    "current_estimate_50c": "(4.75-2.2525)/334.13325*1000=7.474562917638398 mA"
+  },
+  "ratings_checked_per_branch": {
+    "led_absolute_max_forward_current_ma": 30,
+    "led_absolute_max_power_mw": 75,
+    "resistor_power_mw_at_or_below_70c": 250,
+    "reverse_connection": "FORBIDDEN_NOT_PROTECTED"
+  },
+  "evidence_limits": {
+    "current_max": "Conservative mathematical bound, not measured or guaranteed device current",
+    "current_estimates": "CHARACTERISTIC_ONLY_NOT_GUARANTEED_LIMITS",
+    "thermal_and_optics": "UNKNOWN_NO_PHYSICAL_MEASUREMENT",
+    "resistor_self_heating": "UNKNOWN",
+    "brightness_acceptance": "UNKNOWN",
+    "finished_holes_and_assembly": "UNKNOWN",
+    "production_ready": false
+  }
+}

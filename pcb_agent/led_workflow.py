@@ -129,8 +129,10 @@ def _prepare_output(path):
     return output
 
 
-def _dependency_paths(project, library, cli):
+def _dependency_paths(project, library, cli, renderer=None):
     paths = {"cli": cli}
+    if renderer is not None:
+        paths["renderer"] = renderer
     for name in PROJECT_FILES:
         paths["project/" + name] = project / name
     for part in led_template.PARTS.values():
@@ -146,9 +148,9 @@ def _dependency_paths(project, library, cli):
     return paths
 
 
-def _snapshot(project, library, cli):
+def _snapshot(project, library, cli, renderer=None):
     result = {}
-    for label, path in _dependency_paths(project, library, cli).items():
+    for label, path in _dependency_paths(project, library, cli, renderer).items():
         if path.is_symlink() or not path.is_file():
             _fail("BLOCKED", "DEPENDENCY_MISSING", "Required recorded dependency is missing: " + label,
                   "Restore the same trusted KiCad library/tool inputs")
@@ -156,8 +158,8 @@ def _snapshot(project, library, cli):
     return result
 
 
-def _assert_same(before, project, library, cli):
-    after = _snapshot(project, library, cli)
+def _assert_same(before, project, library, cli, renderer=None):
+    after = _snapshot(project, library, cli, renderer)
     changed = sorted(key for key in before if before[key] != after[key])
     if changed:
         _fail("TOOL_ERROR", "NATIVE_DEPENDENCY_CHANGED", "Recorded inputs changed: " + ", ".join(changed),
@@ -360,7 +362,7 @@ def run_workflow(spec_path, library, cli, output_dir, *, export=False, renderer=
         else:
             led_template.generate(library, project)
             _record_step(result, "generate", "PASS", mode="fixed_template")
-        before = _snapshot(project, library, cli)
+        before = _snapshot(project, library, cli, renderer)
         result["inputs"]["native_sha256"] = before
         os.environ["KICAD_CONFIG_HOME"] = str(output / "config")
         os.environ["KICAD_DOCUMENTS_HOME"] = str(output / "config")
@@ -380,10 +382,10 @@ def run_workflow(spec_path, library, cli, output_dir, *, export=False, renderer=
                 ("erc", lambda: adapter.run_erc("indicator.kicad_sch"), "passed"),
                 ("drc", lambda: adapter.run_drc("indicator.kicad_pcb", schematic_parity=True), "passed")):
             report = method()
-            _assert_same(before, project, library, cli)
+            _assert_same(before, project, library, cli, renderer)
             _require_check(result, name, report, evidence, accepted)
         net = adapter.export_netlist("indicator.kicad_sch")
-        _assert_same(before, project, library, cli)
+        _assert_same(before, project, library, cli, renderer)
         _require_check(result, "netlist", net, evidence, "exported")
         nets = validate_xml(evidence / "netlist.xml")
         (evidence / "xml-readback.json").write_text(json.dumps(nets, indent=2) + "\n", encoding="utf-8")
@@ -391,22 +393,24 @@ def run_workflow(spec_path, library, cli, output_dir, *, export=False, renderer=
         readback = read_project(project)
         (evidence / "readback.json").write_text(json.dumps(readback, indent=2) + "\n", encoding="utf-8")
         _record_step(result, "readback", "PASS", outline_mm=readback["outline_mm"])
-        _assert_same(before, project, library, cli)
-        result["dependencies"] = {
-            "scope": "Five native inputs, relevant symbol/footprint/model/template files and CLI; not all system dependencies",
-            "before": before, "after": _snapshot(project, library, cli),
-            "configuration_after": {path.relative_to(output).as_posix(): sha256(path)
-                                    for path in output.glob("config/**/*") if path.is_file()},
-        }
+        _assert_same(before, project, library, cli, renderer)
         if export:
             bindings = _exports(project, output / "exports", cli, renderer, evidence, timeout)
             _record_step(result, "export", "PASS", outputs=len(bindings))
-            if renderer is None:
-                _fail("BLOCKED", "DERIVED_PREVIEWS_BLOCKED",
-                      "15 KiCad outputs passed readback; schematic.png and layout.png require an explicit trusted pdftoppm",
-                      "Provide the existing trusted Poppler executable and rerun from the same verified native inputs")
+            _assert_same(before, project, library, cli, renderer)
+            _record_step(result, "post_export_dependencies", "PASS")
         else:
             _record_step(result, "export", "NOT_REQUESTED")
+        result["dependencies"] = {
+            "scope": "Five native inputs, relevant symbol/footprint/model/template files, CLI and any renderer; not all system dependencies",
+            "before": before, "after": _snapshot(project, library, cli, renderer),
+            "configuration_after": {path.relative_to(output).as_posix(): sha256(path)
+                                    for path in output.glob("config/**/*") if path.is_file()},
+        }
+        if export and renderer is None:
+            _fail("BLOCKED", "DERIVED_PREVIEWS_BLOCKED",
+                  "15 KiCad outputs passed readback; schematic.png and layout.png require an explicit trusted pdftoppm",
+                  "Provide the existing trusted Poppler executable and rerun from the same verified native inputs")
         result["status"] = "PASS"
         result["stage_status"] = "DIGITAL_FIXTURE_PASS_NOT_FULL_STAGE_PASS"
     except WorkflowFailure as exc:

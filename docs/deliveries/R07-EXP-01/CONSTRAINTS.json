@@ -1,0 +1,19 @@
+{
+  "schema": "r07-dual-led-constraints/v1",
+  "knowledge_schema": "r07-low-voltage-knowledge/v1",
+  "supply_v": {"nominal": 5.0, "min": 4.75, "max": 5.25},
+  "ambient_c": {"min": 0, "max": 50},
+  "copper_layers": 2,
+  "branch_count": 2,
+  "application": "two_independent_red_status_indicators",
+  "reverse_connection": "forbidden",
+  "input": "shared_correct_polarity_two_pin_dc",
+  "current_limiting": "one_series_resistor_per_branch",
+  "unknowns": [
+    "minimum_brightness_acceptance",
+    "physical_thermal_and_optical_measurements",
+    "finished_hole_process_and_assembly",
+    "harness_and_physical_polarity"
+  ],
+  "production_ready": false
+}

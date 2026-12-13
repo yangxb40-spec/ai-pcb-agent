@@ -175,6 +175,7 @@ _CLAUSE_SPLIT_PATTERN = re.compile(
 
 _NEGATION_PREFIX_PATTERN = re.compile(
     r"(?:"
+    r"\b(?:do\s+not|don['’]t|cannot|can['’]t|must\s+not|mustn['’]t|should\s+not|shouldn['’]t)\s+(?:use|include|require)\b|"
     r"\b(?:do\s+not|don['’]t|cannot|can['’]t|must\s+not|mustn['’]t|should\s+not|shouldn['’]t|"
     r"never|no|not|without|avoid|avoiding|exclude|excluding|forbid|prohibit|prohibiting|instead\s+of|rather\s+than)\b"
     r"|而非|而不是|不要使用|不使用|不要用|不用|不要|不可使用|不可用|不能使用|不能用|"
@@ -184,9 +185,22 @@ _NEGATION_PREFIX_PATTERN = re.compile(
 )
 
 _NEGATION_SUFFIX_PATTERN = re.compile(
-    r"^\s*(?:禁用|禁止|排除|不可用|不要|\b(?:excluded|prohibited|forbidden|not\s+allowed)\b)",
+    r"^\s*(?:禁用|禁止|排除|不可用|不要|不需要|无需|"
+    r"\b(?:(?:is|are)\s+)?not\s+(?:required|needed|used)\b|"
+    r"\b(?:excluded|prohibited|forbidden|not\s+allowed)\b)",
     re.IGNORECASE,
 )
+_NOT_ONLY_PATTERN = re.compile(r"\bnot\s+only\b|不仅(?:仅)?|不只是", re.IGNORECASE)
+_POSITIVE_SCOPE_PATTERN = re.compile(
+    r"\b(?:and\s+)?(?:use|using|with|include|including|require|requiring)\b|采用|使用|需要",
+    re.IGNORECASE,
+)
+_USB_DATA_ONLY_PATTERN = re.compile(
+    r"\bdata[\s-]*only\b|\bonly\s+(?:for\s+)?data\b|仅(?:用于)?数据|只(?:用于)?数据|数据传输",
+    re.IGNORECASE,
+)
+_USB_TOKEN_PATTERN = re.compile(rf"{_AL}USB(?:[\s-]*C)?{_AR}", re.IGNORECASE)
+_ALTERNATIVE_PATTERN = re.compile(r"\bor\b|或者|备选|或", re.IGNORECASE)
 
 
 def _detect_language(text: str) -> str:
@@ -208,9 +222,11 @@ def _split_clauses(text: str) -> list[str]:
 
 
 def _is_negated_match(clause: str, match: re.Match[str]) -> bool:
-    prefix = clause[:match.start()]
+    # "not only" adds rather than negates; a later positive verb ends negation scope.
+    prefix = _NOT_ONLY_PATTERN.sub("", clause[:match.start()])
     suffix = clause[match.end():]
-    if _NEGATION_PREFIX_PATTERN.search(prefix):
+    negations = list(_NEGATION_PREFIX_PATTERN.finditer(prefix))
+    if negations and not _POSITIVE_SCOPE_PATTERN.search(prefix[negations[-1].end():]):
         return True
     if _NEGATION_SUFFIX_PATTERN.search(suffix):
         return True
@@ -283,11 +299,17 @@ class DeterministicRequirementExtractor:
                     ))
 
         for clause in clauses:
-            # 1. Power input
+            # 1. Power input; a USB connector/data function alone is not a power source.
+            data_only = bool(_USB_DATA_ONLY_PATTERN.search(clause))
             for label, pattern in _POWER_PATTERNS:
                 for m in pattern.finditer(clause):
+                    if label in ("usb", "usb_c") and data_only:
+                        continue
                     val = label if label != "dc_voltage" else m.group(0).strip()
                     record("power_input", val, clause, m)
+            if data_only:
+                for m in _USB_TOKEN_PATTERN.finditer(clause):
+                    record("interface", "USB_DATA", clause, m)
 
             # 2. Logic voltage
             for m in _LOGIC_VOLTAGE_PATTERN.finditer(clause):
@@ -368,6 +390,13 @@ class DeterministicRequirementExtractor:
             if len(items) > 1:
                 vals = tuple(item.value for item in items)
                 evs = tuple(item.evidence for item in items)
+                normalized = {_canonical_value(field_name, value) for value in vals}
+                if (field_name == "power_input" and normalized == {"usb_c", "5v"}
+                        and not _ALTERNATIVE_PATTERN.search(text)):
+                    # USB-C and its explicit 5 V input are complementary, not two supplies.
+                    continue
+                if field_name == "power_input" and _ALTERNATIVE_PATTERN.search(text):
+                    reason = "Alternative power inputs require explicit user selection before design."
                 conflicts.append(ConflictItem(
                     field=field_name,
                     values=vals,
