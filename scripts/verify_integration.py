@@ -15,13 +15,41 @@ GEMINI = "0298fd139497bc0f2741ff337a9c6968fe1dfbef"
 
 
 def run(args, cwd, log, timeout=300):
+    """Preserve raw output; only direct Python children get a UTF-8 stdio contract."""
+    python_child = Path(args[0]).resolve() == Path(sys.executable).resolve()
+    env = None
+    if python_child:
+        env = dict(__import__("os").environ)
+        env["PYTHONIOENCODING"] = "utf-8"
     try:
         p = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, timeout=timeout)
+                           stderr=subprocess.STDOUT, timeout=timeout, env=env)
         code, output = p.returncode, p.stdout
     except subprocess.TimeoutExpired as exc:
         code, output = 124, (exc.stdout or b"") + b"\nTIMEOUT\n"
     log.write_bytes(output)
+    try:
+        text = output.decode("utf-8")
+        decode_errors = False
+    except UnicodeDecodeError:
+        text = output.decode("utf-8", errors="replace")
+        decode_errors = True
+    view = log.with_name(log.name + ".utf8")
+    if decode_errors:
+        text = ("UTF-8 VIEW WITH REPLACEMENTS; authoritative bytes are in "
+                + log.name + "\n" + text)
+    view.write_text(text, encoding="utf-8", newline="\n")
+    metadata = {
+        "raw_file": log.name,
+        "raw_sha256": hashlib.sha256(output).hexdigest(),
+        "utf8_view": view.name,
+        "python_stdio_contract": python_child,
+        "encoding": "utf-8" if python_child else "unspecified",
+        "decode_errors": decode_errors,
+        "exit_code": code,
+    }
+    log.with_name(log.name + ".encoding.json").write_text(
+        json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     return code
 
 

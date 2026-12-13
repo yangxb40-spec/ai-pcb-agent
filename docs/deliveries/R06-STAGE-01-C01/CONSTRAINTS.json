@@ -1,0 +1,57 @@
+{
+  "schema": "r06-c01-constraints/v1",
+  "gate": "G-KNOW",
+  "status": "UNKNOWN",
+  "rules": [
+    {
+      "id": "C01-ELEC-01",
+      "object": "R1 and D1",
+      "condition": "4.75 to 5.25 V DC, ambient 0 to 50 C, correct polarity",
+      "constraint": "Initial tolerance and linear TCR budget; conservative Imax 16.1101 mA and PRmax 84.5778 mW",
+      "evidence": "CALCULATIONS.json",
+      "evidence_level": "DATASHEET_PLUS_FIRST_PRINCIPLES",
+      "verification": "THEORY_ONLY",
+      "injection": "fixture-spec.json fixes 330 ohm identity, supply range, ambient range and nets"
+    },
+    {
+      "id": "C01-ELEC-02",
+      "object": "D1 WP7113ID",
+      "condition": "10 mA and 25 C datasheet test point; 0 to 50 C characteristic estimates",
+      "constraint": "Vf typical 1.9 V and maximum 2.3 V only at the stated test point; no guaranteed full-temperature lower/upper Vf",
+      "source": "https://www.kingbrightusa.com/images/catalog/spec/wp7113id.pdf",
+      "evidence_level": "DATASHEET_LIMIT_PLUS_CHARACTERISTIC",
+      "verification": "PARTIAL",
+      "unknown": "Minimum brightness, full-temperature Vf distribution and exact derating threshold"
+    },
+    {
+      "id": "C01-THERM-01",
+      "object": "D1 and R1",
+      "condition": "Ambient 0 to 50 C, no verified airflow or copper thermal model",
+      "constraint": "LED first-order estimate only; resistor self-heating and assembly thermal resistance remain unknown",
+      "evidence": "CALCULATIONS.json",
+      "verification": "REVIEW_REQUIRED",
+      "unknown": "Physical temperature, long-term reliability and factory thermal process"
+    },
+    {
+      "id": "C01-MECH-01",
+      "object": "J1 B2B-XH-A and finished PCB",
+      "condition": "Two-position vertical header and actual fabricated board/harness",
+      "constraint": "2.5 mm pitch; hole pitch tolerance +/-0.05 mm non-accumulating; finished holes depend on material and drilling",
+      "source": "https://www.jst-mfg.com/product/pdf/eng/eXH.pdf",
+      "evidence_level": "DATASHEET_GEOMETRY",
+      "verification": "UNKNOWN",
+      "unknown": "Finished-hole diameter/tolerance, plating, latch orientation, harness and physical polarity"
+    },
+    {
+      "id": "C01-SAFE-01",
+      "object": "J1 supply input",
+      "condition": "Correct polarity only; reverse connection forbidden",
+      "constraint": "No reverse-polarity protection claim; 5.25 V exceeds the LED 5 V reverse absolute maximum",
+      "verification": "DESIGN_CONSTRAINT",
+      "positive_check": "fixture-spec.json reverse_connection=forbidden",
+      "negative_check": "Any changed net, part or operating condition is rejected before generation"
+    }
+  ],
+  "hk06": "N/A; no newly authorized controlled A/B experiment",
+  "production_ready": false
+}

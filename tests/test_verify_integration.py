@@ -1,5 +1,7 @@
 """Synthetic repositories exercise the verification runner, not PCB software."""
+import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,15 +11,20 @@ import zipfile
 from unittest.mock import patch
 
 from scripts.verify_integration import git as runner_git
+from scripts.verify_integration import run as runner_run
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_integration.py"
 
 
 class RunnerTests(unittest.TestCase):
     def exercise(self, conflict=False, failing=False):
-        with tempfile.TemporaryDirectory() as tmp:
+        # Synthetic repositories must not inherit ambient command-line Git config.
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ) as environment:
+            for name in tuple(os.environ):
+                if name.startswith("GIT_CONFIG_"):
+                    del environment[name]
             root = Path(tmp)
-            repo = root / "repo-\u4e2d\u6587"
+            repo = root / "repo-中文"
             repo.mkdir()
             def git(*args):
                 return subprocess.check_output(["git", *args], cwd=repo, stderr=subprocess.STDOUT,
@@ -58,12 +65,56 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(report["steps"]["unittest"], int(failing))
                 with zipfile.ZipFile(out / "integrated-source.zip") as z:
                     self.assertIn("gemini.txt", z.namelist())
-                self.assertIn("Ran 1 test", (out / "test_output.txt").read_text(encoding="utf-8"))
+                raw = (out / "test_output.txt").read_bytes()
+                metadata = json.loads((out / "test_output.txt.encoding.json").read_text(encoding="utf-8"))
+                self.assertTrue(metadata["python_stdio_contract"])
+                self.assertEqual(metadata["encoding"], "utf-8")
+                self.assertFalse(metadata["decode_errors"])
+                self.assertEqual(metadata["raw_sha256"], hashlib.sha256(raw).hexdigest())
+                self.assertEqual((out / "test_output.txt.utf8").read_bytes(), raw)
+                self.assertIn("Ran 1 test", raw.decode("utf-8"))
 
     def test_git_machine_output_has_explicit_utf8_encoding(self):
-        with patch("scripts.verify_integration.subprocess.check_output", return_value="\u4e2d\u6587\n") as call:
-            self.assertEqual(runner_git(Path("."), "ls-files"), "\u4e2d\u6587")
+        with patch("scripts.verify_integration.subprocess.check_output", return_value="中文\n") as call:
+            self.assertEqual(runner_git(Path("."), "ls-files"), "中文")
         call.assert_called_once_with(["git", "ls-files"], cwd=Path("."), encoding="utf-8")
+
+    def test_python_encoding_is_process_local(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "python.log"
+            original = os.environ.get("PYTHONIOENCODING")
+            completed = subprocess.CompletedProcess([], 7, stdout="中文\n".encode())
+            with patch("scripts.verify_integration.subprocess.run", return_value=completed) as call:
+                self.assertEqual(runner_run([sys.executable, "-m", "unittest"], Path(tmp), log), 7)
+            env = call.call_args.kwargs["env"]
+            self.assertEqual(env["PYTHONIOENCODING"], "utf-8")
+            self.assertEqual(os.environ.get("PYTHONIOENCODING"), original)
+            self.assertEqual(log.read_bytes(), "中文\n".encode())
+
+    def test_non_python_bytes_are_preserved_and_replacement_is_marked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "tool.log"
+            raw = "中文\n".encode("gbk")
+            completed = subprocess.CompletedProcess([], 3, stdout=raw)
+            with patch("scripts.verify_integration.subprocess.run", return_value=completed) as call:
+                self.assertEqual(runner_run(["native-tool"], Path(tmp), log), 3)
+            self.assertIsNone(call.call_args.kwargs["env"])
+            self.assertEqual(log.read_bytes(), raw)
+            metadata = json.loads((Path(str(log) + ".encoding.json")).read_text(encoding="utf-8"))
+            self.assertFalse(metadata["python_stdio_contract"])
+            self.assertEqual(metadata["encoding"], "unspecified")
+            self.assertTrue(metadata["decode_errors"])
+            self.assertTrue((Path(str(log) + ".utf8")).read_text(encoding="utf-8").startswith("UTF-8 VIEW WITH REPLACEMENTS"))
+
+    def test_timeout_keeps_124_and_raw_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "timeout.log"
+            error = subprocess.TimeoutExpired([sys.executable], 1, output=b"partial\n")
+            with patch("scripts.verify_integration.subprocess.run", side_effect=error):
+                self.assertEqual(runner_run([sys.executable, "-m", "unittest"], Path(tmp), log), 124)
+            self.assertEqual(log.read_bytes(), b"partial\n\nTIMEOUT\n")
+            metadata = json.loads(Path(str(log) + ".encoding.json").read_text(encoding="utf-8"))
+            self.assertEqual(metadata["exit_code"], 124)
 
     def test_success(self):
         self.exercise()
